@@ -1,0 +1,68 @@
+# Spec 13.5. Build, test and pack on every push and pull request; the package is uploaded as the run's artifact.
+# scripts/dev/check-ci-workflow.ps1 parses this file and runs the build job's `run` steps locally, in order.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Restore
+        run: dotnet restore XrmRun.sln
+      - name: Build
+        run: dotnet build XrmRun.sln -c Release --no-restore --nologo
+      - name: Test Core
+        run: dotnet test tests/XrmRun.Core.Tests -c Release --no-build --nologo
+      - name: Test Host
+        run: dotnet test tests/XrmRun.Host.Tests -c Release --no-build --nologo
+      - name: Pack
+        run: pwsh -File scripts/pack.ps1 -NoBuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  # Publishing to nuget.org (the Tool Library lists packages from there). OFF: `if: false` keeps this job from ever running, whatever
+  # the trigger. The user turns it on only after the Dataverse checks, with nuget.org trusted publishing (OIDC, no stored API key):
+  #   1. on nuget.org, add a trusted publishing policy for this repo's owner, the repo and the workflow file ci.yml;
+  #   2. add the repo secret NUGET_USER (the nuget.org user name, not an e-mail);
+  #   3. check projectUrl and iconUrl in XrmRun.nuspec name the repo (scripts\publish-github.ps1 fills OWNER; the check below refuses it);
+  #   4. replace `if: ${{ false }}` with `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`.
+  publish:
+    if: ${{ false }}
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse placeholder URLs
+        run: if (Select-String -Path XrmRun.nuspec -Pattern '/OWNER/' -Quiet) { throw 'XrmRun.nuspec still says OWNER in projectUrl or iconUrl.' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: artifacts
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Push
+        run: dotnet nuget push artifacts/*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate

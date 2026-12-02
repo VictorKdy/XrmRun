@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>XrmRun</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <DebugType>portable</DebugType>
+    <Version>1.2026.11.1</Version>
+    <AssemblyVersion>1.2026.11.1</AssemblyVersion>
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile-time only: Ctx.Service is an IOrganizationService. XrmToolBox provides the DLLs at run time. -->
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.59" PrivateAssets="all" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

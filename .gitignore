@@ -1,0 +1,24 @@
+# Third-party reference code, read-only
+example/
+
+# Build output
+bin/
+obj/
+*.user
+.vs/
+# Packages written by scripts/pack.ps1
+artifacts/
+
+# Local debug deployment (XrmToolBox /overridepath) and machine-specific targets
+.xtb/
+Directory.Build.targets
+
+# Run outputs of XrmRun itself
+.xrmrun/
+
+# Claude Code local files
+.claude/settings.local.json
+.claude/worktrees/
+
+# Third-party skills (other authors, no licence file): kept locally, not published
+.claude/skills/

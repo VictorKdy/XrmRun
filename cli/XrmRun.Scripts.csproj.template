@@ -1,0 +1,28 @@
+<!-- XrmRun scripts project (spec 4.1): copy this file into your scripts folder as XrmRun.Scripts.csproj, then check that every
+     script there compiles, outside XrmToolBox:
+       dotnet build XrmRun.Scripts.csproj -p:XrmRunFolder="<the folder of XrmRun.Abstractions.dll, shown in XrmRun's Settings > General>"
+     (Copy agent snippet in that window gives this line with the folder filled in.)
+     It compiles each .cs file under its folder against the installed XrmRun.Abstractions.dll and the Dataverse SDK. Runs happen
+     in XrmToolBox, never here. Without -p:XrmRunFolder the build stops and says so. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <AssemblyName>XrmRun.Scripts</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!-- Run folders hold a copy of each script they ran (script.cs): never compile them. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);.xrmrun\**;.git\**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="XrmRun.Abstractions">
+      <HintPath>$(XrmRunFolder)\XrmRun.Abstractions.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Runtime.Serialization" />
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.59" />
+  </ItemGroup>
+  <Target Name="XrmRunCheckFolder" BeforeTargets="ResolveAssemblyReferences" Condition="!Exists('$(XrmRunFolder)\XrmRun.Abstractions.dll')">
+    <Error Text="XrmRun.Abstractions.dll is not in '$(XrmRunFolder)'. Pass the folder that holds it (XrmRun shows its path in Settings > General): -p:XrmRunFolder=&quot;...&quot;" />
+  </Target>
+</Project>

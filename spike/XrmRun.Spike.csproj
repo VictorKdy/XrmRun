@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>XrmRun.Spike</AssemblyName>
+    <RootNamespace>XrmRun.Spike</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>portable</DebugType>
+    <Version>1.2026.11.1</Version>
+    <AssemblyVersion>1.2026.11.1</AssemblyVersion>
+    <Company>XrmRun</Company>
+    <XtbDeploy>true</XtbDeploy>
+    <!-- Spec 13.2: only these five go to Plugins\XrmRun\. Never System.Memory, Buffers, Unsafe, TTE, Vectors. -->
+    <XtbPrivateDlls>Microsoft.CodeAnalysis.dll;Microsoft.CodeAnalysis.CSharp.dll;System.Collections.Immutable.dll;System.Reflection.Metadata.dll;System.Text.Encoding.CodePages.dll;ICSharpCode.AvalonEdit.dll</XtbPrivateDlls>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Harness\**" />
+    <PackageReference Include="XrmToolBoxPackage" Version="1.2026.9.78" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+    <Reference Include="WindowsFormsIntegration" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+</Project>

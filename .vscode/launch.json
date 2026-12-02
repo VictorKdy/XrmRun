@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "XrmToolBox test copy (launch)",
+      "type": "clr",
+      "request": "launch",
+      "preLaunchTask": "build-spike",
+      "program": "${workspaceFolder}/.xtb/app/XrmToolBox.exe",
+      "args": ["/overridepath:${workspaceFolder}/.xtb/root"],
+      "cwd": "${workspaceFolder}/.xtb/app",
+      "console": "internalConsole"
+    },
+    {
+      "name": "XrmToolBox test copy (attach)",
+      "type": "clr",
+      "request": "attach",
+      "processId": "${command:pickProcess}"
+    }
+  ]
+}

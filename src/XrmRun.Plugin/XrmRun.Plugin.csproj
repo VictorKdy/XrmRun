@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>XrmRun</AssemblyName>
+    <RootNamespace>XrmRun.Plugin</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>portable</DebugType>
+    <Version>1.2026.11.1</Version>
+    <AssemblyVersion>1.2026.11.1</AssemblyVersion>
+    <Company>XrmRun</Company>
+    <XtbDeploy>true</XtbDeploy>
+    <!-- ADR-0001, spec 13.2: only XrmRun.dll and its PDB go to Plugins\. These go to Plugins\XrmRun\. Never System.Memory, Buffers, Unsafe, TTE, Vectors. -->
+    <XtbPrivateDlls>Microsoft.CodeAnalysis.dll;Microsoft.CodeAnalysis.CSharp.dll;System.Collections.Immutable.dll;System.Reflection.Metadata.dll;System.Text.Encoding.CodePages.dll;ICSharpCode.AvalonEdit.dll;XrmRun.Host.dll;XrmRun.Core.dll;XrmRun.Abstractions.dll</XtbPrivateDlls>
+    <!-- Spec 8.3, 13.5, 17: the agent CLI, the scripts csproj template, the agent guide and the agent skill, in Plugins\XrmRun\cli\ (paths relative to the output folder, sub-folders kept). XrmRun.nuspec lists the same files; scripts\pack.ps1 checks the package holds exactly these. -->
+    <XtbPrivateFiles>cli\xrmrun.ps1;cli\XrmRun.Scripts.csproj.template;cli\AGENT.md;cli\skills\xrmrun\SKILL.md</XtbPrivateFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\..\cli\xrmrun.ps1" Link="cli\xrmrun.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\cli\XrmRun.Scripts.csproj.template" Link="cli\XrmRun.Scripts.csproj.template" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\AGENT.md" Link="cli\AGENT.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\skills\xrmrun\SKILL.md" Link="cli\skills\xrmrun\SKILL.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="XrmToolBoxPackage" Version="1.2026.9.78" PrivateAssets="all" ExcludeAssets="runtime" />
+    <!-- The version XrmToolBox.Extensibility 1.2026.9.78 is built against and XrmToolBox ships; the package's own dependency is older (CS1705 on ConnectionDetail). Compile only. -->
+    <PackageReference Include="MscrmTools.Xrm.Connection" Version="1.2025.9.64" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+    <ProjectReference Include="..\XrmRun.Host\XrmRun.Host.csproj" />
+    <ProjectReference Include="..\XrmRun.Core\XrmRun.Core.csproj" />
+    <ProjectReference Include="..\XrmRun.Abstractions\XrmRun.Abstractions.csproj" />
+    <Reference Include="WindowsFormsIntegration" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+</Project>

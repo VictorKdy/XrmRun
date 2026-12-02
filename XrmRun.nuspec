@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spec 13.5. Packed by scripts\pack.ps1 (dotnet pack of the Plugin project with this file), never by hand. Paths are relative to
+     the repo root. <version> equals the Plugin project's Version and AssemblyVersion (pack.ps1 refuses otherwise). The files under
+     Plugins\XrmRun\ are exactly the Plugin project's XtbPrivateDlls and XtbPrivateFiles (pack.ps1 checks the package against them).
+     projectUrl and iconUrl hold OWNER until scripts\publish-github.ps1 replaces it with the GitHub login in the published
+     commit (the local phase branches keep OWNER); the publish job in
+     .github\workflows\ci.yml refuses OWNER. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>XrmRun</id>
+    <version>1.2026.11.1</version>
+    <title>XrmRun</title>
+    <authors>VictorKdy</authors>
+    <description>XrmToolBox tool that compiles and runs C# scripts stored in a repo against the connected Dataverse environment, by hand or from a coding agent through a local named pipe, inside per-connection limits only you set.</description>
+    <summary>Run C# scripts against Dataverse from XrmToolBox, by hand or from a coding agent, inside limits you set.</summary>
+    <releaseNotes>First release.</releaseNotes>
+    <license type="expression">MIT</license>
+    <projectUrl>https://github.com/VictorKdy/XrmRun</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/VictorKdy/XrmRun/main/docs/images/icon.png</iconUrl>
+    <icon>images\icon.png</icon>
+    <tags>XrmToolBox Dataverse Scripting CSharp Agent</tags>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <dependencies>
+      <dependency id="XrmToolBox" version="1.2026.9.78" />
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="docs\images\icon.png" target="images\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\XrmRun.dll" target="lib\net48\Plugins\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\Microsoft.CodeAnalysis.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\Microsoft.CodeAnalysis.CSharp.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\System.Collections.Immutable.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\System.Reflection.Metadata.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\System.Text.Encoding.CodePages.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\ICSharpCode.AvalonEdit.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\XrmRun.Host.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\XrmRun.Core.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\XrmRun.Abstractions.dll" target="lib\net48\Plugins\XrmRun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\xrmrun.ps1" target="lib\net48\Plugins\XrmRun\cli\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\XrmRun.Scripts.csproj.template" target="lib\net48\Plugins\XrmRun\cli\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\AGENT.md" target="lib\net48\Plugins\XrmRun\cli\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\SKILL.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\" />
+  </files>
+</package>

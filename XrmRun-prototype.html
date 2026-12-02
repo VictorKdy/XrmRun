@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XrmRun prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a shipped developer tool, calm and dense, nothing decorative.
+   IDEA: an XrmToolBox plugin window, plus a walkthrough of IDE, agent and XrmToolBox side by side.
+   PICTURE: the working tool itself, opened mid-use on a migration script.
+   COLOUR and TYPE: white desk, ink text, ultramarine accent; env tags blue/violet/red. Inter + JetBrains Mono.
+   LAYOUT: 3 columns with log under editor; below 900px one panel at a time via a tab bar. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--panel:light-dark(#f6f6f8,#151726);--line:light-dark(#dedfe6,#2a2d42);--ink:light-dark(#14110f,#e9e9f2);--mute:light-dark(#62646f,#9a9cb0);--acc:#1d2bd8;--accs:light-dark(#e8eafd,#1c2150);--dev:#1d2bd8;--uat:#7a3fd1;--prod:#d0302f;--ok:light-dark(#18794e,#4cc38a);--warn:light-dark(#9a5b00,#f0b45a);--err:light-dark(#c4271f,#ff7b72);--code:light-dark(#fbfbfd,#10111c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+.head{padding:18px max(3vw,14px) 10px;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.head>div{flex:1 1 420px}
+h1{font-size:32px;line-height:1.05;margin:0 0 4px;text-wrap:balance}
+.sub{color:var(--mute);margin:0}
+.pages{display:flex;gap:6px}
+.win{margin:0 max(3vw,14px) 28px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
+.chrome{display:flex;align-items:center;gap:10px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:13px;color:var(--mute);flex-wrap:wrap}
+.chrome b{color:var(--ink)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.tb{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:0 12px;min-height:36px;cursor:pointer}
+.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,select:focus-visible,input:focus-visible,.chip:focus-visible,.item:focus-visible,.tab:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.sp{flex:1}
+.bridge{display:flex;align-items:center;gap:6px;font-size:13px}
+#pipe{display:inline-flex;align-items:center;gap:6px}#pipe a{color:var(--acc)}
+.bdot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}.bdot.off{background:#8a8d99}.bdot.on{border:1.5px solid #b8bbc6}.bwarn{color:#d97706;font-size:11px;line-height:1;flex:none}
+.app{display:grid;grid-template-columns:230px minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr) 210px;height:780px}
+.exp{grid-row:1/3;border-right:1px solid var(--line);background:var(--panel);overflow:auto;padding:10px}
+.ed{display:flex;flex-direction:column;overflow:hidden}
+.log{border-top:1px solid var(--line);overflow:auto;padding:8px 12px;font:12.5px/1.6 "JetBrains Mono",Consolas,monospace;background:var(--code)}
+.side{grid-row:1/3;grid-column:3;border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.lbl{font-size:12px;font-weight:600;color:var(--mute);margin:12px 0 6px}
+.lbl:first-child{margin-top:0}
+.item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer;min-height:36px}
+.item:hover{background:var(--accs)}.item.on{background:var(--accs);font-weight:600}
+.fold{font-size:12.5px;color:var(--mute);padding:4px 8px}
+.tag{font-size:11px;font-weight:600;color:#fff;border-radius:4px;padding:1px 6px;margin-left:auto}
+.srch{width:100%;min-height:36px;border:1px solid var(--line);border-radius:6px;padding:0 10px;background:var(--bg);font-size:16px;margin-bottom:6px}
+.tabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto;flex:none}
+.tab{border:0;background:none;padding:10px 14px;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;min-height:40px}
+.tab.on{border-bottom-color:var(--acc);font-weight:600}
+.envbar{display:flex;gap:10px;align-items:center;padding:6px 12px;font-size:13px;color:#fff;flex-wrap:wrap;flex:none}
+.envbar select{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.4);border-radius:5px;min-height:32px;padding:0 6px;color:#fff}
+.envbar option{color:#14110f}
+.mis{background:light-dark(#fff4e0,#33260f);color:var(--warn);padding:8px 12px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;flex:none}
+.lockbar{background:var(--uat);color:#fff;padding:8px 12px;font-size:13px;font-weight:600;flex:none}
+[inert]{opacity:.55}
+.codebox{position:relative;flex:1;min-height:0;background:var(--code)}
+pre.code{position:absolute;inset:0;margin:0;overflow:hidden;padding:10px 0;font:12.5px/1.6 "JetBrains Mono",Consolas,monospace}
+#ta{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;outline:0;resize:none;padding:10px 14px;font:12.5px/1.6 "JetBrains Mono",Consolas,monospace;background:transparent;color:transparent;caret-color:var(--ink);white-space:pre;overflow:auto;tab-size:4}
+#ta::selection{background:rgba(29,43,216,.28);color:transparent}
+#ta:focus-visible{box-shadow:inset 0 0 0 2px var(--acc)}
+.ln{display:block;padding:0 14px;white-space:pre}
+.ln.chg{animation:flash 1.4s ease-out}
+@keyframes flash{from{background:light-dark(#fff1a8,#4a4210)}to{background:transparent}}
+@media (prefers-reduced-motion:reduce){.ln.chg{animation:none;background:var(--accs)}}
+.k{color:var(--acc);font-weight:600}.s{color:light-dark(#a3412a,#ff9e7a)}.c{color:var(--mute)}.at{color:light-dark(#7a3fd1,#b48cff)}.mk{color:light-dark(#18794e,#4cc38a);font-weight:600}
+.pane{flex:1;overflow:auto;padding:12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.row .n{font-weight:600;font-family:"JetBrains Mono",monospace;font-size:12.5px}
+.row .d{grid-column:1/-1;color:var(--mute);font-size:12.5px}
+.row select,.row input[type=number],.row input[type=text]{min-height:34px;border:1px solid var(--line);border-radius:5px;background:var(--bg);padding:0 6px;max-width:170px;font-size:14px}
+.envs{display:flex;gap:4px;flex-wrap:wrap}
+.sw{position:relative;width:42px;height:24px;flex:none}
+.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer}
+.sw span{position:absolute;inset:0;border-radius:12px;background:var(--line);transition:.15s;pointer-events:none}
+.sw span::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+span{background:var(--acc)}.sw input:checked+span::after{left:21px}
+.sw input:focus-visible+span{outline:2px solid var(--acc);outline-offset:2px}
+.grid{width:100%;border-collapse:collapse;font-size:13px}
+.grid th,.grid td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+.chip{border:1px solid var(--line);border-radius:5px;padding:0 8px;min-height:32px;min-width:44px;cursor:pointer;font-size:12px;font-weight:600;background:var(--bg)}
+.chip[data-v=deny]{color:var(--err)}.chip[data-v=dry]{color:var(--warn)}.chip[data-v=approval]{color:var(--uat)}.chip[data-v=allow]{color:var(--ok)}.chip[data-v=inherit]{color:var(--mute)}
+.chip[data-on="1"]{background:var(--acc);border-color:var(--acc);color:#fff}
+.note{color:var(--mute);font-size:12.5px;margin:8px 0}
+.step{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.st{font-size:11px;font-weight:600;border-radius:4px;padding:2px 6px;background:var(--panel);color:var(--mute);white-space:nowrap}
+.st.Success{color:var(--ok)}.st.Running{color:var(--acc)}.st.Blocked,.st.Failed{color:var(--err)}.st.Cancelled,.st.Skipped{color:var(--warn)}
+.l-ok{color:var(--ok)}.l-err{color:var(--err)}.l-warn{color:var(--warn)}.l-mute{color:var(--mute)}.l-b{color:var(--uat)}
+.log a,.exp a{color:var(--acc)}
+.hist{font-size:12px;color:var(--mute);padding:6px 8px}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+.dlg.on{display:flex}
+.box{background:var(--bg);border-radius:10px;padding:20px;max-width:460px;width:100%;border-top:5px solid var(--prod);max-height:90vh;overflow:auto}
+.box.u{border-top-color:var(--acc)}
+.box h3{margin:0 0 8px;font-size:18px}.box input{width:100%;min-height:42px;font-size:16px;border:1px solid var(--line);border-radius:6px;padding:0 10px;margin:10px 0;background:var(--bg)}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:6px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10;max-width:90vw}
+.toast.on{opacity:1}
+.mnav{display:none}
+#flow{display:none}
+body.flow #tool{display:none}body.flow #flow{display:block}
+.fctl{display:flex;gap:10px;align-items:center;padding:12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.fctl h2{font-size:18px;margin:0;flex:1 1 260px}
+.fnum{font-weight:700;color:var(--acc)}
+.ftxt{padding:12px max(12px,calc(100% - 90ch)) 12px 12px;border-bottom:1px solid var(--line)}
+.dots{display:flex;gap:4px}
+.dots button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:12px}
+.dots button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.wf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.wp{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:520px}
+.wp:last-child{border-right:0}
+.wh{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-weight:600;font-size:13px}
+.wh .bd{margin-left:auto;font-size:11px;background:var(--acc);color:#fff;border-radius:4px;padding:1px 6px}
+.wp.dim .wb{opacity:.6}
+.wb{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.tree{font:12px/1.7 "JetBrains Mono",monospace;padding:8px 12px;border-bottom:1px solid var(--line);white-space:pre;overflow-x:auto}
+.tree .hi{color:var(--acc);font-weight:600}
+.mini{font:12px/1.6 "JetBrains Mono",monospace;margin:0;padding:8px 0;overflow:auto;background:var(--code);flex:1}
+.mini .ln{padding:0 12px}
+.add{background:light-dark(#e6f6ec,#123222)}.del{background:light-dark(#fde8e7,#3a1614)}
+.term{font:12px/1.55 "JetBrains Mono",monospace;margin:0;padding:8px 12px;background:#14110f;color:#e9e9f2;white-space:pre-wrap;word-break:break-word;min-height:130px;max-height:230px;overflow:auto}
+.term .p{color:#8fd3ff}
+.chat{padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow:auto;flex:1}
+.msg{padding:8px 10px;border-radius:8px;max-width:92%;font-size:13.5px}
+.msg.you{align-self:flex-end;background:var(--acc);color:#fff}
+.msg.ag{background:var(--panel);border:1px solid var(--line)}
+.msg.new{outline:2px solid var(--acc);outline-offset:1px}
+.xl{font:12px/1.6 "JetBrains Mono",monospace;padding:8px 12px;background:var(--code);flex:1;overflow:auto}
+@media (max-width:900px){
+ .app{display:block;height:auto}
+ .exp,.ed,.log,.side{display:none;border:0}
+ body[data-v=exp] .exp{display:block}body[data-v=ed] .ed,body[data-v=side] .side{display:flex}
+ .ed,.side{height:70vh}.log{height:60vh}body[data-v=log] .log{display:block}
+ .mnav{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
+ .mnav .tab{flex:1}
+ h1{font-size:26px}
+ .wf{display:block}.wp{border-right:0;border-bottom:1px solid var(--line);min-height:0}.wp .mini{max-height:260px}.chat{max-height:340px}.xl{max-height:260px}
+}
+</style>
+</head>
+<body data-v="ed">
+<div class="head">
+ <div><h1>XrmRun: side pane, steps and agent bridge</h1>
+ <p class="sub">Interactive prototype, v3. Sample scripts, users, connections and data; runs are simulated.</p></div>
+ <div class="pages"><button class="btn" data-page="tool" id="pgTool">The tool</button><button class="btn" data-page="how-it-works" id="pgFlow">How it fits together</button></div>
+</div>
+
+<div id="tool">
+<div class="win">
+ <div class="chrome"><b>XrmToolBox</b><span>›</span><span>XrmRun</span><span class="sp"></span><span id="pipe">Bridge off</span></div>
+ <div class="tb">
+  <button class="btn" id="bNew">New</button>
+  <button class="btn" id="bSave">Save</button>
+  <button class="btn" id="bSaveAs">Save As</button>
+  <button class="btn" id="bVal">Validate</button>
+  <button class="btn pri" id="bRun">Run all</button>
+  <button class="btn" id="bAgent" title="Simulates the agent calling xrmrun.ps1 run">Simulate agent run</button>
+  <button class="btn" id="bCancel" disabled>Cancel</button>
+  <span class="sp"></span>
+  <label class="bridge" id="brgL"><span class="sw"><input type="checkbox" id="brg"><span></span></span>Agent bridge for this connection</label>
+ </div>
+ <div class="mnav" id="mnav"></div>
+ <div class="app">
+  <aside class="exp"><div id="expTop"></div><input class="srch" id="fq" placeholder="Search scripts" aria-label="Search scripts"><div id="tree"></div><div id="hist"></div></aside>
+  <section class="ed">
+   <div class="tabs" id="stabs"></div>
+   <div class="envbar" id="envbar"></div>
+   <div id="lockbar"></div>
+   <div id="mis"></div>
+   <div class="codebox"><pre class="code" id="code"></pre><textarea id="ta" spellcheck="false" wrap="off" aria-label="Script editor"></textarea></div>
+  </section>
+  <div class="log" id="log"></div>
+  <aside class="side">
+   <div class="tabs" id="ptabs"></div>
+   <div class="pane" id="pane"></div>
+  </aside>
+ </div>
+</div>
+</div>
+
+<div id="flow"><div class="win">
+ <div class="fctl"><button class="btn" id="fPrev">Previous</button><h2 id="fTitle"></h2><div class="dots" id="fDots"></div><button class="btn pri" id="fNext">Next</button></div>
+ <div class="ftxt" id="fText"></div>
+ <div class="wf">
+  <section class="wp" id="wIde"><div class="wh">VS Code · repo<span class="bd" hidden>changed</span></div><div class="wb"><div class="tree" id="wTree"></div><pre class="mini" id="wCode"></pre><pre class="term" id="wTerm"></pre></div></section>
+  <section class="wp" id="wChat"><div class="wh">Agent chat<span class="bd" hidden>changed</span></div><div class="wb"><div class="chat" id="wMsgs"></div></div></section>
+  <section class="wp" id="wXtb"><div class="wh">XrmToolBox · XrmRun<span class="bd" hidden>changed</span></div><div class="wb"><div class="envbar" id="wEnv"></div><div id="wLock"></div><div class="xl" id="wLog"></div></div></section>
+ </div>
+</div></div>
+
+<div class="dlg" id="dlg"><div class="box"><h3 id="dT"></h3><div id="dB" class="note"></div><input id="dI" autocomplete="off"><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="dNo">Cancel</button><button class="btn pri" id="dOk">Confirm</button></div></div></div>
+<div class="dlg" id="udlg"><div class="box u"><h3>Pick a user (systemuser)</h3><p class="note">Search runs against the tab's connection. The script stores the user's email (domainname), which is the same in every environment; the GUID is not.</p><input id="uq" placeholder="Name, email or business unit" autocomplete="off"><div id="ul"></div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn" id="uNo">Close</button></div></div></div>
+<div class="toast" id="toast"></div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const conns=[{id:'dev',name:'Contoso Dev',url:'contoso-dev.crm4.dynamics.com',tag:'Dev',col:'var(--dev)'},{id:'stage',name:'Contoso Stage',url:'contoso-stage.crm4.dynamics.com',tag:'UAT',col:'var(--uat)'},{id:'prod',name:'Contoso Prod',url:'contoso.crm4.dynamics.com',tag:'Prod',col:'var(--prod)'}];
+const users=[{upn:'',name:'(me, the connected user)',bu:''},{upn:'rep.test@contoso.com',name:'Test – Sales Rep',bu:'Sales FR'},{upn:'manager.test@contoso.com',id:'7c1e9a40-2b5d-4f0e-9d33-0a8b6e21f4c7',name:'Test – Sales Manager',bu:'Sales FR'},{upn:'support.test@contoso.com',name:'Test – Support Agent',bu:'Support'},{upn:'svc.integration@contoso.com',name:'Integration user',bu:'Root'},{upn:'admin.dev@contoso.com',name:'Dev Admin',bu:'Root'}];
+const isG=u=>/^[0-9a-f]{8}-/.test(u);const uName=u=>{const x=users.find(y=>y.upn===u||y.id===u);return x?x.name:u};
+const cats=['Read','DataWrite','MetadataWrite','Solution','CustomAPI','Unknown'];
+const catL={Read:'Read',DataWrite:'Data write',MetadataWrite:'Metadata write',Solution:'Solution / publish',CustomAPI:'Custom API',Unknown:'Unknown message'};
+const P=o=>Object.fromEntries(cats.map(c=>[c,o[c]||'deny']));
+const presets={ReadOnly:P({Read:'allow'}),Data:P({Read:'allow',DataWrite:'allow',CustomAPI:'allow'}),Metadata:P({Read:'allow',MetadataWrite:'allow',Solution:'allow'}),Full:P({Read:'allow',DataWrite:'allow',MetadataWrite:'allow',Solution:'allow',CustomAPI:'allow',Unknown:'allow'})};
+const pol={dev:{manual:{...presets.Full},bridge:{...presets.Data}},stage:{manual:{...presets.Full,Unknown:'deny'},bridge:P({Read:'allow',DataWrite:'dry',CustomAPI:'approval'})},prod:{manual:{...presets.Full,Unknown:'deny'},bridge:{...presets.ReadOnly}}};
+const bridgeOn={dev:true,stage:true,prod:false};
+const apis=[['new_GenerateTemplate','Function','unbound',0],['new_SendOutbox','Action','new_outbox',0],['new_RecalcTerritory','Action','account',0],['new_CheckUserAccess','Function','unbound',0],['new_ArchiveOutbox','Action','unbound',0],['msdyn_RetrieveTemplate','Function','unbound',1],['msdyn_ProcessQueue','Action','unbound',1]];
+const apiOv={};let apiQ='',showMs=false,fileQ='';
+const code1=`using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using XrmRun;
+
+// Territory migration: reassign accounts from the legacy region field
+public class MigrateAccounts : IScript
+{
+    const string ScriptName = "MigrateAccounts"; // @host
+    const string TargetEnv = "dev";       // @host type=env desc="Exactly one environment alias"
+    const bool DryRun = true;             // @host desc="Simulate every write"
+    const bool BypassPlugins = true;      // @host desc="BypassCustomPluginExecution"
+    const bool BypassFlows = true;        // @host desc="Do not trigger Power Automate"
+    const string RunAs = "";              // @host type=user desc="Impersonate (CallerId)"
+    const string Cleanup = "Never";       // @host options=Always|OnSuccess|Never
+    const string Mode = "Preview";        // @param options=Preview|Apply desc="Preview only logs the plan"
+    const int BatchSize = 200;            // @param min=1 max=1000 desc="Records per ExecuteMultiple"
+    const bool OnlyActive = true;         // @param desc="Skip inactive accounts"
+
+    [Step(1, "Load legacy accounts")]
+    public void Load(Ctx ctx)
+    {
+        var q = new QueryExpression("account") { ColumnSet = new ColumnSet("name", "new_legacyregion") };
+        var rows = ctx.Service.RetrieveMultiple(q).Entities;
+        ctx.Csv("out/accounts.csv", rows);
+        ctx.State["count"] = rows.Count;
+    }
+
+    [Step(2, "Assign new territory")]
+    public void Apply(Ctx ctx)
+    {
+        var batches = ctx.Batch(ctx.Load("out/accounts.csv"), BatchSize);
+        for (int i = 0; i < batches.Count; i++)
+        {
+            ctx.Checkpoint("Batch " + (i + 1) + "/" + batches.Count);
+            ctx.Service.Execute(ToUpdates(batches[i]));
+        }
+        ctx.Log("Updated " + ctx.State["count"] + " accounts");
+    }
+}`;
+const code2=`using Microsoft.Xrm.Sdk;
+using XrmRun;
+
+// Outbox -> flow -> SharePoint folder, then read the child response
+public class OutboxSharePointTest : IScript
+{
+    const string ScriptName = "OutboxSharePointTest"; // @host
+    const string TargetEnv = "dev";       // @host type=env
+    const bool DryRun = false;            // @host desc="Real writes: the flow must fire"
+    const bool BypassPlugins = false;     // @host desc="Plugins create the child outbox"
+    const string RunAs = "";              // @host type=user
+    const string Cleanup = "Always";      // @host options=Always|OnSuccess|Never
+    const int TimeoutSec = 120;           // @param min=10 max=600 desc="PollUntil timeout"
+    const string Target = "SharePoint";   // @param options=SharePoint|Outlook desc="Folder to create"
+
+    static readonly Guid OutboxId = Guid.NewGuid();
+
+    [Step(1, "Arrange test contact")]
+    public void Arrange(Ctx ctx) { ctx.State["contact"] = ctx.Service.Create(TestContact()); }
+
+    [Step(2, "Write outbox record")]
+    public void Act(Ctx ctx) { ctx.Service.Create(Outbox(OutboxId, Target)); }
+
+    [Step(3, "Wait for child response")]
+    public void Assert(Ctx ctx)
+    {
+        var child = ctx.PollUntil(() => FindChild(ctx, OutboxId), TimeoutSec, 5);
+        if (child == null) ctx.Fail("No child outbox after " + TimeoutSec + "s");
+        ctx.Json("out/response.json", child["new_response"]);
+    }
+
+    [Cleanup]
+    public void Clean(Ctx ctx) { ctx.DeleteTracked(); }
+}`;
+const code3=`using Microsoft.Xrm.Sdk;
+using XrmRun;
+
+// What can each test user do on account? Writes a matrix CSV
+public class CheckSalesRoles : IScript
+{
+    const string ScriptName = "CheckSalesRoles"; // @host
+    const string TargetEnv = "dev";       // @host type=env
+    const bool DryRun = false;            // @host desc="TryAs needs real calls; Cleanup removes them"
+    const string Cleanup = "Always";      // @host options=Always|OnSuccess|Never
+    const string UserA = "rep.test@contoso.com";     // @param type=user desc="First user to probe"
+    const string UserB = "7c1e9a40-2b5d-4f0e-9d33-0a8b6e21f4c7"; // @param type=user desc="Second user to probe"
+
+    [Step(1, "Probe privileges")]
+    public void Probe(Ctx ctx)
+    {
+        foreach (var u in new[] { UserA, UserB })
+        {
+            ctx.Log(u + " roles: " + string.Join(", ", ctx.RolesOf(u)));
+            ctx.Matrix(u, "Create account", ctx.TryAs(u, s => s.Create(new Entity("account"))));
+            ctx.Matrix(u, "Delete account", ctx.TryAs(u, s => s.Delete("account", ctx.AnyId("account"))));
+        }
+        ctx.Csv("out/security-matrix.csv", ctx.MatrixRows);
+    }
+
+    [Cleanup]
+    public void Clean(Ctx ctx) { ctx.DeleteTracked(); }
+}`;
+const scripts=[
+ {file:'MigrateAccounts.cs',conn:'dev',code:code1,hist:[],ops:{1:[{cat:'Read',t:'RetrieveMultiple account → 1 240 rows',file:'out/accounts.csv'}],2:[{cat:'DataWrite',t:'ExecuteMultiple Update account ×200',batches:6,links:['account']}]},clean:[]},
+ {file:'OutboxSharePointTest.cs',conn:'dev',code:code2,hist:[],ops:{1:[{cat:'DataWrite',t:'Create contact',links:['contact']}],2:[{cat:'DataWrite',t:'Create new_outbox (Id set by script)',links:['new_outbox']}],3:[{cat:'Read',t:'PollUntil child new_outbox',poll:3},{cat:'CustomAPI',api:'new_GenerateTemplate',t:'new_GenerateTemplate → base64 saved',file:'out/template.docx'},{cat:'Read',t:'Child response 200 · folderId 01QXK7…',file:'out/response.json'}]},clean:[{cat:'DataWrite',t:'DeleteTracked: new_outbox ×2, contact ×1'}]},
+ {file:'CheckSalesRoles.cs',conn:'dev',code:code3,hist:[],ops:{1:[{cat:'Read',t:'Test – Sales Rep roles: Salesperson, Basic User'},{cat:'DataWrite',t:'TryAs Test – Sales Rep · Create account → Allowed',links:['account']},{cat:'Read',t:'TryAs Test – Sales Rep · Delete account → Denied (missing prvDeleteAccount)'},{cat:'Read',t:'Test – Sales Manager roles: Sales Manager, Basic User'},{cat:'DataWrite',t:'TryAs Test – Sales Manager · Create account → Allowed',links:['account']},{cat:'DataWrite',t:'TryAs Test – Sales Manager · Delete account → Allowed'},{cat:'Read',t:'Matrix written',file:'out/security-matrix.csv'}]},clean:[{cat:'DataWrite',t:'DeleteTracked: account ×2'}]}
+];
+const files=[['scripts/migrations/MergeDuplicateContacts.cs',-1],['scripts/migrations/MigrateAccounts.cs',0],['scripts/reports/ExportTerritoryStats.cs',-1],['scripts/security/CheckSalesRoles.cs',2],['scripts/tests/outbox/OutboxOutlookFolder.cs',-1],['scripts/tests/outbox/OutboxSharePointTest.cs',1]];
+files.forEach(([p,i])=>{if(i>=0)scripts[i].path=p});
+let open=[0,1],cur=0,side='params',running=false,agent=false,cancel=false,chg=null,upFor=null;
+// Per connection: the file of the agent run that stopped midway, shown on the toolbar until clicked or the next agent run (spec 10.1).
+const stopped={};
+const S=()=>scripts[cur],C=id=>conns.find(c=>c.id===id);
+const CONST=/^(\s*const\s+(\w+)\s+(\w+)\s*=\s*)("[^"]*"|true|false|-?\d+)(\s*;\s*\/\/\s*@(host|param)\b(.*))$/;
+function consts(code){return code.split('\n').map((l,i)=>{const m=l.match(CONST);if(!m)return null;const at={};m[7].replace(/(\w+)=("([^"]*)"|\S+)/g,(_,k,v,q)=>{at[k]=q!==undefined?q:v});return{i,type:m[2],name:m[3],raw:m[4],kind:m[6],at}}).filter(Boolean)}
+const val=c=>c.type==='bool'?c.raw==='true':c.type==='int'?+c.raw:c.raw.slice(1,-1);
+function get(n){const c=consts(S().code).find(x=>x.name===n);return c?val(c):undefined}
+const targets=()=>{const t=String(get('TargetEnv')||'').trim();return t?[t]:[]};
+function set(n,v){const s=S(),c=consts(s.code).find(x=>x.name===n);if(!c)return;const lit=c.type==='string'?'"'+String(v).replace(/"/g,'')+'"':String(v);const L=s.code.split('\n');L[c.i]=L[c.i].replace(CONST,(m,a,b,d,e,f)=>a+lit+f);s.code=L.join('\n');chg=c.i;renderCode();renderEnv();renderPane()}
+function steps(code){const r=[];code.replace(/\[Step\((\d+),\s*"([^"]+)"\)\]/g,(_,n,t)=>{r.push({n:+n,t})});return r}
+function hl(line){let q=false,cut=-1;for(let i=0;i<line.length-1;i++){if(line[i]==='"')q=!q;if(!q&&line[i]==='/'&&line[i+1]==='/'){cut=i;break}}
+ const body=cut<0?line:line.slice(0,cut),com=cut<0?'':line.slice(cut);
+ const h=body.split(/("[^"]*")/).map((p,j)=>j%2?'<span class="s">'+esc(p)+'</span>':esc(p).replace(/\b(using|public|class|const|string|bool|int|void|var|new|static|readonly|foreach|for|in|if|null|true|false)\b/g,'<span class="k">$1</span>').replace(/(\[(Step|Cleanup)[^\]]*\])/g,'<span class="at">$1</span>')).join('');
+ return h+(com?'<span class="c">'+esc(com).replace(/(@host|@param)/,'<span class="mk">$1</span>')+'</span>':'')}
+function renderCode(sync){const ta=$('#ta'),pre=$('#code');pre.innerHTML=S().code.split('\n').map((l,i)=>'<span class="ln'+(i===chg?' chg':'')+'">'+(hl(l)||' ')+'</span>').join('');if(sync!==false&&ta.value!==S().code){const st=ta.scrollTop;ta.value=S().code;ta.scrollTop=st}if(chg!==null){const y=chg*20;if(y<ta.scrollTop||y>ta.scrollTop+ta.clientHeight-40)ta.scrollTop=Math.max(0,y-60);chg=null}pre.scrollTop=ta.scrollTop;pre.scrollLeft=ta.scrollLeft}
+function renderTabs(){$('#stabs').innerHTML=open.map(i=>'<button class="tab'+(i===cur?' on':'')+'" data-i="'+i+'">'+(scripts[i].dirty?'● ':'')+esc(scripts[i].file)+'</button>').join('')}
+function renderEnv(){const s=S(),c=C(s.conn);$('#envbar').style.background=c.col;
+ $('#envbar').innerHTML='<span>Tab connection</span><select id="tconn" aria-label="Tab connection">'+conns.map(x=>'<option value="'+x.id+'"'+(x.id===s.conn?' selected':'')+'>'+esc(x.name)+' · '+x.tag+'</option>').join('')+'</select><span>'+(c.tag==='Prod'?'PRODUCTION · real writes need typed confirmation':esc(c.url))+'</span>';
+ const t=targets();$('#mis').innerHTML=!t.includes(s.conn)?'<div class="mis">Script TargetEnv is "'+esc(t.join(''))+'" but this tab targets "'+s.conn+'". Runs are blocked until they match.<button class="btn" id="fixT">Set TargetEnv = "'+s.conn+'"</button></div>':'';
+ $('#lockbar').innerHTML=running?'<div class="lockbar">'+(agent?'Agent run in progress. Script, parameters, connection and policy are locked; Cancel stays available.':'Run in progress. Editing is locked until it ends.')+'</div>':'';
+ // Bridge state (spec 10.1): off = solid grey dot; listening = hollow light-grey circle; an agent run on this connection = dot in the tag colour and a link to its tab (several: "2 agent runs", a menu), " · bridge off" when the switch went off during it (the run goes on); an agent run stopped midway = amber ⚠ and a link to its tab until clicked or the next agent run. No blinking.
+ $('#brg').checked=bridgeOn[s.conn];$('#pipe').innerHTML=running&&agent?'<span class="bdot" style="background:'+c.col+'"></span><a href="#" onclick="return false" title="'+(bridgeOn[s.conn]?'Shows the tab of this agent run':'Bridge turned off. This run goes on to its end; no new agent request is accepted.')+'">Agent running · '+esc(s.file)+(bridgeOn[s.conn]?'':' · bridge off')+'</a>'
+  :stopped[s.conn]?'<span class="bwarn">⚠</span><a href="#" onclick="delete stopped[S().conn];renderEnv();return false" title="This agent run stopped before its end. Click to show its tab and clear this.">Agent run stopped · '+esc(stopped[s.conn])+'</a>'
+  :!bridgeOn[s.conn]?'<span class="bdot off"></span>Bridge off':'<span class="bdot on"></span>Bridge on · \\\\.\\pipe\\xrmrun-'+esc(s.conn);
+ $('#bAgent').disabled=!bridgeOn[s.conn]||running;$('#bRun').disabled=running;$('#bVal').disabled=running;$('#bCancel').disabled=!running;
+ $('#bCancel').textContent=running&&cancel?'Stopping…':'Cancel';if(running&&cancel)$('#bCancel').disabled=true;for(const b of ['#bNew','#bSave','#bSaveAs'])$(b).disabled=running;$('#ta').readOnly=running;for(const sel of ['.exp','#stabs','#envbar','#pane','#brgL','#mis'])$(sel).inert=running}
+function renderExp(){const s=S();$('#expTop').innerHTML='<div class="lbl">Connections</div>'+conns.map(c=>'<button class="item'+(c.id===s.conn?' on':'')+'" data-c="'+c.id+'"><span class="dot" style="background:'+c.col+'"></span>'+esc(c.name)+'<span class="tag" style="background:'+c.col+'">'+c.tag+'</span></button>').join('')+'<div class="lbl">Scripts · repo folder</div>';
+ renderTree();$('#hist').innerHTML='<div class="lbl">Run history · '+esc(s.file)+'</div>'+(s.hist.length?s.hist.map(h=>'<div class="hist"><b class="st '+h.st+'">'+h.st+'</b> '+esc(h.id)+'<br>'+esc(h.env)+' · '+h.mode+'</div>').join(''):'<div class="note">No runs yet.</div>')}
+function renderTree(){const q=fileQ.toLowerCase();const list=files.filter(f=>f[0].split('/').pop().toLowerCase().includes(q));let prev=[],h='';
+ for(const [p,i] of list){const parts=p.split('/'),dirs=parts.slice(0,-1);let k=0;while(k<prev.length&&k<dirs.length&&prev[k]===dirs[k])k++;for(let d=k;d<dirs.length;d++)h+='<div class="fold" style="padding-left:'+(8+d*12)+'px">▾ '+esc(dirs[d])+'/</div>';
+  h+='<button class="item'+(i===cur?' on':'')+'" style="padding-left:'+(8+dirs.length*12)+'px" data-f="'+i+'">'+esc(parts[parts.length-1])+'</button>';prev=dirs}
+ $('#tree').innerHTML=h||'<div class="note">No script matches "'+esc(fileQ)+'".</div>'}
+const PT=[['params','Params'],['steps','Steps'],['policy','Policy'],['apis','APIs']];
+const lab=v=>({deny:'Deny',dry:'DryRun only',approval:'Approval',allow:'Allow',inherit:'Inherit'}[v]);
+function renderPane(){$('#ptabs').innerHTML=PT.map(([k,t])=>'<button class="tab'+(k===side?' on':'')+'" data-p="'+k+'">'+t+'</button>').join('');const p=$('#pane');
+ if(side==='params'){const cs=consts(S().code);const ctl=c=>{const v=val(c),a=c.at,id='p_'+c.name;
+  if(c.type==='bool')return'<label class="sw"><input type="checkbox" id="'+id+'" data-n="'+c.name+'"'+(v?' checked':'')+'><span></span></label>';
+  if(a.type==='env')return'<select id="'+id+'" data-n="'+c.name+'">'+conns.map(x=>'<option value="'+x.id+'"'+(x.id===v?' selected':'')+'>'+x.id+' · '+x.tag+'</option>').join('')+'</select>';
+  if(a.type==='user')return'<button class="btn" id="'+id+'" data-up="'+c.name+'" title="'+esc(v)+'">'+esc(uName(v))+' ▾</button>';
+  if(a.options)return'<select id="'+id+'" data-n="'+c.name+'">'+a.options.split('|').map(x=>'<option'+(x===v?' selected':'')+'>'+esc(x)+'</option>').join('')+'</select>';
+  if(c.type==='int')return'<input type="number" id="'+id+'" data-n="'+c.name+'" value="'+v+'"'+(a.min?' min="'+a.min+'"':'')+(a.max?' max="'+a.max+'"':'')+'>';
+  return'<input type="text" id="'+id+'" data-n="'+c.name+'" value="'+esc(v)+'">'};
+  const sec=k=>cs.filter(c=>c.kind===k).map(c=>'<div class="row"><label class="n" for="p_'+c.name+'">'+c.name+'</label>'+ctl(c)+'<div class="d">'+(c.at.desc?esc(c.at.desc):'')+(c.at.type==='user'&&val(c)?' · stored as '+esc(val(c))+(isG(val(c))?' <span class="l-warn">(GUID: only valid in this environment; pick again to store the email)</span>':''):'')+'</div></div>').join('');
+  p.innerHTML='<div class="lbl">Host (@host): enforced by XrmRun</div>'+sec('host')+'<div class="lbl" style="margin-top:16px">Script (@param)</div>'+sec('param')+'<p class="note">Every change rewrites the const literal in the .cs file, so the agent sees it on disk.</p>'}
+ else if(side==='steps'){const st=steps(S().code),last=S().last||{};p.innerHTML=st.map(x=>'<div class="step"><span class="st '+(last[x.n]||'')+'">'+(last[x.n]||'Pending')+'</span><span style="flex:1">'+x.n+'. '+esc(x.t)+'</span><button class="btn" data-run="'+x.n+'">Run</button></div>').join('')+(/\[Cleanup\]/.test(S().code)?'<div class="step"><span class="st '+(last.c||'')+'">'+(last.c||'Pending')+'</span><span style="flex:1">Cleanup · mode '+esc(get('Cleanup'))+'</span></div>':'')+'<p class="note">Steps come from [Step] attributes. ctx.State carries values between steps, so a step can run alone later.</p>'}
+ else if(side==='policy'){const s=S(),c=C(s.conn),q=pol[s.conn];p.innerHTML='<div class="lbl">'+esc(c.name)+' · set here only, never by a script</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'+Object.keys(presets).map(k=>'<button class="btn" data-pre="'+k+'">'+k+'</button>').join('')+'</div><table class="grid"><thead><tr><th>Category</th><th>Manual</th><th>Bridge</th></tr></thead><tbody>'+cats.map(k=>'<tr><td>'+catL[k]+'</td><td><button class="chip" data-m="manual" data-k="'+k+'" data-v="'+q.manual[k]+'">'+lab(q.manual[k])+'</button></td><td><button class="chip" data-m="bridge" data-k="'+k+'" data-v="'+q.bridge[k]+'">'+lab(q.bridge[k])+'</button></td></tr>').join('')+'</tbody></table><p class="note">Click a cell to cycle Deny → DryRun only → Allow (bridge also: Approval). Presets apply to the Bridge column. Run logs go to repo/.xrmrun/runs.</p>'}
+ else{const q=apiQ.toLowerCase(),rows=apis.filter(a=>(showMs||!a[3])&&a[0].toLowerCase().includes(q));p.innerHTML='<input class="srch" id="aq" placeholder="Search Custom APIs" aria-label="Search Custom APIs" value="'+esc(apiQ)+'"><label class="bridge" style="margin-bottom:8px"><span class="sw"><input type="checkbox" id="ms"'+(showMs?' checked':'')+'><span></span></span>Show Microsoft APIs</label><table class="grid"><thead><tr><th>Custom API</th><th>Manual</th><th>Bridge</th></tr></thead><tbody>'+(rows.map(a=>{const o=apiOv[a[0]]||{manual:'inherit',bridge:'inherit'};return'<tr><td><b>'+esc(a[0])+'</b><br><span class="note">'+a[1]+' · '+esc(a[2])+'</span></td><td><button class="chip" data-api="'+a[0]+'" data-m="manual" data-v="'+o.manual+'">'+lab(o.manual)+'</button></td><td><button class="chip" data-api="'+a[0]+'" data-m="bridge" data-v="'+o.bridge+'">'+lab(o.bridge)+'</button></td></tr>'}).join('')||'<tr><td colspan="3" class="note">No API matches.</td></tr>')+'</tbody></table><p class="note">Inherit uses the Custom API row of the policy. Loaded from the customapi table on demand.</p>';const i=$('#aq');if(document.activeElement===document.body&&apiQ){}}}
+function renderNav(){const v=document.body.dataset.v;$('#mnav').innerHTML=[['exp','Explorer'],['ed','Script'],['side','Side pane'],['log','Log']].map(([k,t])=>'<button class="tab'+(k===v?' on':'')+'" data-v="'+k+'">'+t+'</button>').join('')}
+function all(){renderTabs();renderEnv();renderCode();renderPane();renderExp();renderNav()}
+const out=(h,cls)=>{const d=document.createElement('div');if(cls)d.className=cls;d.innerHTML=h;$('#log').appendChild(d);$('#log').scrollTop=1e9};
+const guid=()=>'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g,()=>(Math.random()*16|0).toString(16));
+const rec=(c,e)=>{const g=guid();return'<a href="https://'+c.url+'/main.aspx?etn='+e+'&id='+g+'&pagetype=entityrecord" data-l>'+e+' '+g.slice(0,8)+'…</a>'};
+const fl=f=>'<a href="#" data-fl>'+esc(f)+'</a>';
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function ask(title,body,expect){return new Promise(res=>{$('#dlg .box').classList.remove('u');$('#dT').textContent=title;$('#dB').textContent=body;const i=$('#dI');i.value='';i.style.borderColor='';i.style.display=expect?'block':'none';i.placeholder=expect||'';$('#dlg').classList.add('on');(expect?i:$('#dOk')).focus();
+ const done=v=>{$('#dlg').classList.remove('on');$('#dOk').onclick=$('#dNo').onclick=null;res(v)};$('#dOk').onclick=()=>{if(expect&&i.value.trim()!==expect){i.style.borderColor='var(--prod)';return}done(true)};$('#dNo').onclick=()=>done(false)})}
+function renderUsers(){const q=$('#uq').value.toLowerCase();$('#ul').innerHTML=users.filter(u=>(u.name+u.upn+u.bu).toLowerCase().includes(q)).map(u=>'<button class="item" data-u="'+esc(u.upn)+'"><span><b>'+esc(u.name)+'</b><br><span class="note">'+esc(u.upn||'no impersonation')+(u.bu?' · '+esc(u.bu):'')+'</span></span></button>').join('')||'<p class="note">No user matches.</p>'}
+function cell(mode,op){const q=pol[S().conn][mode];if(op.api&&apiOv[op.api]&&apiOv[op.api][mode]!=='inherit')return apiOv[op.api][mode];return q[op.cat]}
+async function run(mode,only){if(running)return;const s=S(),c=C(s.conn),dry=get('DryRun')!==false,now=new Date();if(mode==='bridge'&&!s.path){out('<span class="l-b">[bridge]</span> No file on disk for '+esc(s.file)+'. Save it first: bridge runs read the file, never the editor.','l-err');return}let lastCp=null;
+ const id=now.toISOString().slice(0,19).replace(/[-:]/g,'').replace('T','-')+'-'+Math.random().toString(16).slice(2,6);const name=get('ScriptName')||'script';
+ running=true;agent=mode==='bridge';cancel=false;if(agent){side='steps';delete stopped[s.conn]}renderEnv();renderPane();if(innerWidth<=900){document.body.dataset.v='log';renderNav()}
+ const B=agent?'<span class="l-b">[bridge]</span> ':'';s.last={};
+ out('<hr style="border:0;border-top:1px solid var(--line)">');out(B+'Run '+id+' → '+fl('repo/.xrmrun/runs/'+name+'/'+id+'/'),'l-mute');
+ if(s.dirty)out(B+(mode==='bridge'?'Unsaved edits in XrmRun are ignored: the bridge runs the file on disk':'Running the unsaved editor buffer · copied to the run folder as script.cs'),'l-warn');
+ const ra=get('RunAs');out(B+c.name+' · DryRun='+dry+(get('BypassPlugins')!==undefined?' · BypassPlugins='+get('BypassPlugins'):'')+(ra?' · RunAs='+esc(uName(ra)):''),'l-mute');
+ let st='Success';const fin=()=>{out(B+'Result: <b class="'+(st==='Success'?'l-ok':st==='Blocked'||st==='Failed'?'l-err':'l-warn')+'">'+st+'</b> · '+fl('run.json'));s.hist.unshift({id,st,env:c.name,mode});if(agent&&(st==='Cancelled'||st==='TimedOut'))stopped[s.conn]=s.file;running=false;agent=false;renderEnv();renderExp();renderPane()};
+ if(!targets().includes(s.conn)){out(B+'BLOCKED · TargetEnv "'+esc(targets().join(''))+'" ≠ connection "'+s.conn+'"','l-err');st='Blocked';return fin()}
+ const list=steps(s.code).filter(x=>!only||x.n===only),writes=list.flatMap(x=>s.ops[x.n]||[]).filter(o=>o.cat!=='Read');
+ if(agent&&writes.some(o=>cell('bridge',o)==='approval')){out(B+'Waiting for approval in XrmToolBox…','l-warn');if(!await ask('Agent run needs approval',s.file+' wants to run on '+c.name+'. Review the script, then confirm.')){st='Cancelled';return fin()}}
+ if(!agent&&c.tag==='Prod'&&!dry&&writes.length){if(!await ask('Real writes on production','Type the environment name to continue.',c.url.split('.')[0])){st='Cancelled';return fin()}}
+ const doOps=async ops=>{for(const op of ops){if(cancel){st='Cancelled';return false}const v=cell(mode,op),w=op.cat!=='Read';
+  if(v==='deny'||(w&&v==='dry'&&!dry)){out(B+'BLOCKED by Layer A · '+c.name+'<br>&nbsp; Request: '+esc(op.t)+' ('+catL[op.cat]+')<br>&nbsp; Rule: '+catL[op.cat]+' = '+lab(v)+' for '+mode+' runs'+(v==='dry'?'; script set DryRun=false':'')+'<br>&nbsp; Unblock: Policy › '+catL[op.cat]+' › '+(agent?'Bridge':'Manual'),'l-err');st='Blocked';return false}
+  if(op.batches){for(let b=1;b<=op.batches;b++){if(cancel){out(B+'&nbsp; Stopped at checkpoint before Batch '+b+'/'+op.batches,'l-warn');st='Cancelled';return false}lastCp='Batch '+b+'/'+op.batches;await wait(420);const sim=dry||v==='dry';out(B+'&nbsp; Checkpoint · '+lastCp+' · '+(sim?'<span class="l-warn">[dry-run]</span> ':'')+esc(op.t)+(!sim&&b===1?' · '+op.links.map(e=>rec(c,e)).join(' '):''))}continue}
+  if(op.poll){for(let a=1;a<=op.poll;a++){if(cancel){st='Cancelled';return false}await wait(600);out(B+'&nbsp; '+esc(op.t)+' · attempt '+a+(a<op.poll?' · not found, retry in 5s':' · found'),a<op.poll?'l-mute':'')}continue}
+  await wait(450);const sim=w&&(dry||v==='dry');out(B+'&nbsp; '+(sim?'<span class="l-warn">[dry-run]</span> ':'')+esc(op.t)+(op.links&&!sim?' · '+op.links.map(e=>rec(c,e)).join(' '):'')+(op.file?' · '+fl(op.file):''))}return true};
+ for(const x of list){s.last[x.n]='Running';renderPane();out(B+'Step '+x.n+' · '+esc(x.t));const ok=await doOps(s.ops[x.n]||[]);s.last[x.n]=ok?'Success':st;if(!ok){list.filter(y=>y.n>x.n).forEach(y=>s.last[y.n]='Skipped');break}}
+ const cm=get('Cleanup');if(s.clean.length){if(cm==='Always'||(cm==='OnSuccess'&&st==='Success')){const doneSteps=Object.keys(s.last).filter(k=>k!=='c'&&s.last[k]==='Success');out(B+'Cleanup ('+cm+') · ctx.Run: Status='+st+' · CompletedSteps=['+doneSteps.join(',')+'] · LastCheckpoint='+(lastCp||'none'));const keep=st;st='Success';await doOps(s.clean);s.last.c=st;if(keep!=='Success')st=keep}else{out(B+'Cleanup skipped (Cleanup='+cm+')','l-mute');s.last.c='Skipped'}}
+ fin()}
+function newScript(){let n=1;while(scripts.some(x=>x.file==='NewScript'+(n>1?n:'')+'.cs'))n++;const nm='NewScript'+(n>1?n:'');
+ const code=`using Microsoft.Xrm.Sdk;
+using XrmRun;
+
+public class ${nm} : IScript
+{
+    const string ScriptName = "${nm}"; // @host
+    const string TargetEnv = "${S().conn}";       // @host type=env
+    const bool DryRun = true;             // @host
+    const bool BypassPlugins = false;     // @host
+    const string RunAs = "";              // @host type=user
+    const string Cleanup = "Always";      // @host options=Always|OnSuccess|Never
+
+    [Step(1, "First step")]
+    public void Step1(Ctx ctx)
+    {
+        ctx.Log("Connected to " + ctx.Run.Env);
+    }
+
+    [Cleanup]
+    public void Clean(Ctx ctx) { ctx.DeleteTracked(); }
+}`;
+ scripts.push({file:nm+'.cs',path:null,conn:S().conn,code,dirty:true,hist:[],ops:{1:[{cat:'Read',t:'WhoAmI → connected'}]},clean:[]});cur=scripts.length-1;open.push(cur);all();$('#ta').focus()}
+function askText(t,b,def){return new Promise(res=>{$('#dlg .box').classList.add('u');$('#dT').textContent=t;$('#dB').textContent=b;const i=$('#dI');i.value=def;i.style.display='block';i.style.borderColor='';$('#dlg').classList.add('on');i.focus();
+ const done=v=>{$('#dlg').classList.remove('on');$('#dlg .box').classList.remove('u');$('#dOk').onclick=$('#dNo').onclick=null;res(v)};$('#dOk').onclick=()=>{const v=i.value.trim();if(!/^scripts\/[\w\/-]+\.cs$/.test(v)){i.style.borderColor='var(--prod)';return}done(v)};$('#dNo').onclick=()=>done(null)})}
+async function save(as){const s=S();if(as||!s.path){const dir=s.path?s.path.slice(0,s.path.lastIndexOf('/')+1):'scripts/';const p=await askText('Save As','Path inside the repo. Must start with scripts/ and end with .cs.',dir+s.file);if(!p)return;const old=s.path;s.path=p;s.file=p.split('/').pop();
+  const nm=s.file.replace(/\.cs$/,'');if(!old&&get('ScriptName')!==undefined){set('ScriptName',nm)}const idx=scripts.indexOf(s);if(!files.some(f=>f[0]===p)){files.push([p,idx]);files.sort((a,b)=>a[0]<b[0]?-1:1)}}
+ s.dirty=false;all();toast('Saved to repo/'+s.path)}
+let tt;const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)};
+
+/* ---------- walkthrough ---------- */
+const F='scripts/migrations/MigrateAccounts.cs';
+const flow=[
+ {t:'You ask the agent',f:['chat'],txt:'XrmToolBox is open with XrmRun. The bridge is on for Dev and Stage. Dev lets the agent write data; Stage only allows agent writes in DryRun. Prod has no bridge.',tree:[],code:null,term:[],env:'dev',lock:'',log:[['l-mute','Bridge listening · \\\\.\\pipe\\xrmrun-contoso-dev'],['l-mute','Bridge listening · \\\\.\\pipe\\xrmrun-contoso-stage']]},
+ {t:'The agent writes the script',f:['ide','chat','xtb'],txt:'The agent creates a .cs file in the repo. XrmRun watches the scripts folder, so the file appears in its explorer and the side pane reads its consts. Nothing runs yet.',tree:[F],code:[' const string TargetEnv = "dev";       // @host type=env',' const bool DryRun = true;             // @host',' const bool BypassPlugins = true;      // @host',' const string Mode = "Preview";        // @param options=Preview|Apply','',' [Step(1, "Load legacy accounts")] ...',' [Step(2, "Assign new territory")] ...'],term:[],env:'dev',lock:'',log:[['','New script detected · '+F],['l-mute','Side pane: 6 @host, 3 @param, 2 steps']]},
+ {t:'Validate, fail, fix',f:['ide','chat','xtb'],txt:'validate asks XrmRun to compile with its own compiler. Nothing is sent to Dataverse. The agent gets the error with line and column, fixes it, and validates again.',tree:[F],code:['-        ctx.Log("Updated " + ctx.State["count"] + " accounts")','+        ctx.Log("Updated " + ctx.State["count"] + " accounts");'],term:[['p','PS> ./xrmrun.ps1 validate '+F],['','{"status":"CompileError","errors":[{"line":31,"col":63,"code":"CS1002","message":"; expected"}]}'],['p','PS> ./xrmrun.ps1 validate '+F],['','{"status":"Valid","consts":9,"steps":2}']],env:'dev',lock:'',log:[['l-err','validate · CompileError CS1002 · line 31'],['l-ok','validate · Valid']]},
+ {t:'Dry run on Dev, launched by the agent',f:['ide','xtb'],txt:'The CLI reads TargetEnv ("dev") from the file and connects to the dev pipe. It sends only the file path. XrmRun reads the file from disk, opens it in a tab and locks the tab while the agent run is in progress. You watch the log live and can press Cancel. The agent gets JSON on stdout.',tree:[F],code:null,term:[['p','PS> ./xrmrun.ps1 run '+F+' -All'],['','... streamed log lines ...'],['','XRMRUN-RESULT {"status":"Success","runId":"20261130-115210-a3f9","dryRun":true,'],['',' "runFolder":".xrmrun/runs/MigrateAccounts/20261130-115210-a3f9",'],['',' "writes":{"real":0,"simulated":1240}}']],env:'dev',lock:'Agent run in progress · edits locked',log:[['l-b','[bridge] Run 20261130-115210-a3f9'],['','Step 1 · RetrieveMultiple account → 1 240 rows · out/accounts.csv'],['','Step 2 · [dry-run] Update account ×1 240'],['l-ok','Result: Success']]},
+ {t:'The agent reads the files',f:['ide','chat'],txt:'Everything the run produced is in the repo: the run folder and the script\'s own outputs. The agent analyses them like any file and proposes a change.',tree:[F,'.xrmrun/runs/MigrateAccounts/20261130-115210-a3f9/log.txt','out/accounts.csv'],code:['   var map = new Dictionary<string,string> {','       ["EMEA"] = "Europe",','+      ["EMEA-OLD"] = "Europe",','       ["NA"] = "North America" };'],term:[['p','PS> Import-Csv out/accounts.csv | Group new_legacyregion | Select Name,Count'],['','EMEA      812'],['','NA        391'],['','EMEA-OLD   37   <- no territory mapping']],env:'dev',lock:'',log:[['l-mute','(no XrmToolBox activity)']]},
+ {t:'Real run on Dev',f:['ide','chat','xtb'],txt:'The agent switches DryRun off in the file. XrmRun reloads the file and the side pane shows the new value. Dev policy allows agent data writes, so it runs. Every record in the log is a link to its form.',tree:[F],code:['- const bool DryRun = true;             // @host','+ const bool DryRun = false;            // @host'],term:[['p','PS> ./xrmrun.ps1 run '+F+' -All'],['','XRMRUN-RESULT {"status":"Success","runId":"20261130-115644-0c1e","writes":{"real":1240}}']],env:'dev',lock:'Agent run in progress · edits locked',log:[['l-b','[bridge] Run 20261130-115644-0c1e'],['','Step 2 · Update account ×1 240 · account 4ed6e461… account e028f6ad…'],['l-ok','Result: Success']]},
+ {t:'Stage: the agent is blocked',f:['ide','chat','xtb'],txt:'The agent changes TargetEnv to "stage" in the file, so the CLI now connects to the Stage pipe. Stage policy says agent data writes are DryRun only, and the script can\'t change that. Exit code 3.',tree:[F],code:['- const string TargetEnv = "dev";       // @host type=env','+ const string TargetEnv = "stage";     // @host type=env'],term:[['p','PS> ./xrmrun.ps1 run '+F+' -All'],['','XRMRUN-RESULT {"status":"Blocked","layer":"A","connection":"Contoso Stage",'],['',' "rule":"DataWrite = DryRun only for bridge runs",'],['',' "request":"Update account"}']],env:'stage',lock:'',log:[['l-b','[bridge] Run 20261130-120102-77ab'],['','Step 1 · RetrieveMultiple account → 1 240 rows'],['l-err','BLOCKED by Layer A · Data write = DryRun only for bridge runs'],['l-err','Result: Blocked']]},
+ {t:'You run it on Stage',f:['chat','xtb'],txt:'In XrmToolBox you switch the tab to Stage, which now matches TargetEnv, and press Run all. Manual runs on Stage allow data writes. The agent reads latest.json to confirm.',tree:[F,'.xrmrun/runs/MigrateAccounts/latest.json'],code:null,term:[['p','PS> Get-Content .xrmrun/runs/MigrateAccounts/latest.json'],['','{"status":"Success","mode":"manual","env":"stage","writes":{"real":1240}}']],env:'stage',lock:'',log:[['','Run 20261130-120530-9d02 (manual)'],['','Step 2 · Update account ×1 240 · account 91c0a2b7…'],['l-ok','Result: Success']]}
+];
+const chat=[[0,'you','Accounts still use new_legacyregion. Map it to the new territory lookup. Test on Dev, then Stage.'],[1,'ag','Writing '+F+'. DryRun on, TargetEnv dev, 2 steps.'],[2,'ag','Validate failed: CS1002 at line 31. Fixed, now valid.'],[4,'ag','Dry run on Dev: 1 240 accounts. 37 use EMEA-OLD, which has no territory. Map EMEA-OLD → Europe?'],[4,'you','Yes, then run it for real on Dev.'],[5,'ag','Done on Dev: 1 240 updated, 0 errors. Links are in the XrmToolBox log.'],[6,'ag','Set TargetEnv to stage. Blocked by your policy: real writes there must be manual. The script is ready in XrmToolBox.'],[7,'you','Ran it on Stage.'],[7,'ag','Confirmed from latest.json: Stage Success, 1 240 updated.']];
+let fi=0;
+function renderFlow(){const s=flow[fi];$('#fTitle').innerHTML='<span class="fnum">'+(fi+1)+'/'+flow.length+'</span> '+esc(s.t);$('#fText').textContent=s.txt;
+ $('#fDots').innerHTML=flow.map((_,i)=>'<button class="'+(i===fi?'on':'')+'" data-fs="'+i+'" aria-label="Step '+(i+1)+'">'+(i+1)+'</button>').join('');$('#fPrev').disabled=fi===0;$('#fNext').disabled=fi===flow.length-1;
+ [['ide','#wIde'],['chat','#wChat'],['xtb','#wXtb']].forEach(([k,sel])=>{const on=s.f.includes(k);$(sel).classList.toggle('dim',!on);$(sel+' .bd').hidden=!on});
+ $('#wTree').innerHTML='repo/\n'+['scripts/migrations/'].concat(s.tree).map(p=>'<span class="'+(s.tree.includes(p)?'hi':'')+'">  '+esc(p)+'</span>').join('\n');
+ $('#wCode').innerHTML=s.code?s.code.map(l=>'<span class="ln '+(l[0]==='+'?'add':l[0]==='-'?'del':'')+'">'+esc(l)+'</span>').join(''):'<span class="ln c">'+(fi===0?'(no file yet)':'(file unchanged)')+'</span>';
+ $('#wTerm').innerHTML=s.term.length?s.term.map(([c,l])=>'<span class="'+c+'">'+esc(l)+'</span>').join('\n'):'<span class="p">PS></span>';
+ $('#wMsgs').innerHTML=chat.filter(m=>m[0]<=fi).map(m=>'<div class="msg '+m[1]+(m[0]===fi?' new':'')+'">'+esc(m[2])+'</div>').join('');$('#wMsgs').scrollTop=1e9;
+ const c=C(s.env);$('#wEnv').style.background=c.col;$('#wEnv').innerHTML='<span>'+esc(c.name)+' · '+c.tag+'</span><span>'+esc(F.split('/').pop())+'</span>';
+ $('#wLock').innerHTML=s.lock?'<div class="lockbar">'+esc(s.lock)+'</div>':'';$('#wLog').innerHTML=s.log.map(([c,l])=>'<div class="'+c+'">'+esc(l)+'</div>').join('')}
+function page(){const f=location.hash==='#how-it-works';document.body.classList.toggle('flow',f);$('#pgFlow').classList.toggle('pri',f);$('#pgTool').classList.toggle('pri',!f);if(f)renderFlow()}
+window.addEventListener('hashchange',page);
+
+document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t)return;const d=t.dataset;
+ if(d.page){location.hash=d.page;return}
+ if(d.fs!==undefined){fi=+d.fs;renderFlow();return}
+ if(t.id==='fPrev'){fi=Math.max(0,fi-1);renderFlow();return}
+ if(t.id==='fNext'){fi=Math.min(flow.length-1,fi+1);renderFlow();return}
+ if(t.matches('a[data-l]')){e.preventDefault();toast('Opens the record form in your browser');return}
+ if(t.matches('a[data-fl]')){e.preventDefault();toast('Opens the file or folder in Explorer');return}
+ if(d.u!==undefined){$('#udlg').classList.remove('on');set(upFor,d.u);return}
+ if(t.id==='uNo'){$('#udlg').classList.remove('on');return}
+ if(running&&t.id!=='bCancel'&&!d.p&&!d.v)return;
+ if(d.f!==undefined){const i=+d.f;if(i<0){toast('Not part of this sample');return}if(!open.includes(i))open.push(i);cur=i;all();return}
+ if(d.i!==undefined){cur=+d.i;all();return}
+ if(d.c){S().conn=d.c;all();return}
+ if(d.p){side=d.p;renderPane();return}
+ if(d.v&&t.closest('#mnav')){document.body.dataset.v=d.v;renderNav();return}
+ if(d.up){upFor=d.up;$('#uq').value='';renderUsers();$('#udlg').classList.add('on');$('#uq').focus();return}
+ if(d.run){run('manual',+d.run);return}
+ if(d.pre){pol[S().conn].bridge={...presets[d.pre]};renderPane();return}
+ if(t.classList.contains('chip')){const seq=d.api?['inherit','allow','deny']:d.m==='bridge'?(d.k==='Read'?['deny','allow']:['deny','dry','approval','allow']):(d.k==='Read'?['deny','allow']:['deny','dry','allow']);const v=seq[(seq.indexOf(d.v)+1)%seq.length];if(d.api){apiOv[d.api]=apiOv[d.api]||{manual:'inherit',bridge:'inherit'};apiOv[d.api][d.m]=v}else pol[S().conn][d.m][d.k]=v;renderPane();return}
+ if(t.id==='fixT'){set('TargetEnv',S().conn);return}
+ if(t.id==='bRun'){run('manual');return}
+ if(t.id==='bAgent'){run('bridge');return}
+ if(t.id==='bCancel'){if(!cancel){cancel=true;out('Cancel requested · stopping at the next safe point','l-warn');renderEnv()}return}
+ if(t.id==='bNew'){newScript();return}
+ if(t.id==='bSave'){save(false);return}
+ if(t.id==='bSaveAs'){save(true);return}
+ if(t.id==='bVal'){out('Validate '+esc(S().file)+' · compiled OK · '+consts(S().code).length+' consts · '+steps(S().code).length+' steps · no blocked APIs used','l-ok');if(innerWidth<=900){document.body.dataset.v='log';renderNav()}}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='ta'){const s=S();s.code=t.value;if(!s.dirty){s.dirty=true;renderTabs()}renderCode(false);renderEnv();if(side==='params'||side==='steps')renderPane();return}if(t.id==='fq'){fileQ=t.value;renderTree()}else if(t.id==='aq'){apiQ=t.value;renderPane();const a=$('#aq');a.focus();a.setSelectionRange(a.value.length,a.value.length)}else if(t.id==='uq')renderUsers()});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='tconn'){S().conn=t.value;all();return}if(t.id==='brg'){bridgeOn[S().conn]=t.checked;renderEnv();return}if(t.id==='ms'){showMs=t.checked;renderPane();return}
+ if(t.dataset.n){const c=consts(S().code).find(x=>x.name===t.dataset.n);let v=t.type==='checkbox'?t.checked:t.value;if(c.type==='int'){v=parseInt(v,10);if(isNaN(v))return;if(c.at.min)v=Math.max(+c.at.min,v);if(c.at.max)v=Math.min(+c.at.max,v)}set(c.name,v)}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#udlg').classList.remove('on');if(document.body.classList.contains('flow')&&!e.target.closest('input')){if(e.key==='ArrowRight'){fi=Math.min(flow.length-1,fi+1);renderFlow()}if(e.key==='ArrowLeft'){fi=Math.max(0,fi-1);renderFlow()}}});
+out('XrmRun ready · try: edit the code, New then Save As, switch the tab to Prod, Run all then Cancel, or Simulate agent run','l-mute');
+$('#ta').addEventListener('scroll',()=>{const p=$('#code'),t=$('#ta');p.scrollTop=t.scrollTop;p.scrollLeft=t.scrollLeft});
+all();page();
+}
+</script>
+</body>
+</html>

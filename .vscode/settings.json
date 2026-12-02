@@ -1,0 +1,11 @@
+{
+  "dotnet.defaultSolution": "XrmRun.sln",
+  "files.exclude": {
+    "example/**/bin": true,
+    "example/**/obj": true
+  },
+  "search.exclude": {
+    "example/**": true,
+    ".xtb/**": true
+  }
+}

@@ -1,0 +1,18 @@
+<!-- Copy to Directory.Build.targets (git-ignored). After a Debug build of a project that sets XtbDeploy=true, copies the
+     plugin DLL and portable PDB to the dev root Plugins folder created by scripts/setup-xtb.ps1 (spec 13.4), the files named in
+     XtbPrivateDlls (semicolon list of file names in the output folder) to Plugins\XrmRun\ (spec 13.2), and the files named in
+     XtbPrivateFiles (paths relative to the output folder, such as cli\xrmrun.ps1) to the same path under Plugins\XrmRun\. -->
+<Project>
+  <PropertyGroup>
+    <XtbDevPlugins>$(MSBuildThisFileDirectory).xtb\root\Plugins\</XtbDevPlugins>
+  </PropertyGroup>
+  <Target Name="DeployToXtb" AfterTargets="Build" Condition="'$(XtbDeploy)' == 'true' And '$(Configuration)' == 'Debug' And Exists('$(XtbDevPlugins)')">
+    <ItemGroup>
+      <XtbPrivateFile Include="$(XtbPrivateDlls)" />
+      <XtbPrivateTreeFile Include="$(XtbPrivateFiles)" />
+    </ItemGroup>
+    <Copy SourceFiles="$(OutDir)$(AssemblyName).dll;$(OutDir)$(AssemblyName).pdb" DestinationFolder="$(XtbDevPlugins)" />
+    <Copy SourceFiles="@(XtbPrivateFile->'$(OutDir)%(Identity)')" DestinationFolder="$(XtbDevPlugins)XrmRun\" />
+    <Copy SourceFiles="@(XtbPrivateTreeFile->'$(OutDir)%(Identity)')" DestinationFiles="@(XtbPrivateTreeFile->'$(XtbDevPlugins)XrmRun\%(Identity)')" />
+  </Target>
+</Project>

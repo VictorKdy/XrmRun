@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- Tests run outside XrmToolBox, so the SDK DLLs are copied here. -->
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.59" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <ProjectReference Include="..\..\src\XrmRun.Host\XrmRun.Host.csproj" />
+    <ProjectReference Include="..\..\src\XrmRun.Core\XrmRun.Core.csproj" />
+    <ProjectReference Include="..\..\src\XrmRun.Abstractions\XrmRun.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The samples compile here against Abstractions and the SDK (spec 4.1), so a contract change breaks the build; the tests
+         run them from the copies next to the test assembly. -->
+    <Compile Include="..\..\samples\scripts\**\*.cs" Link="Samples\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="..\..\samples\scripts\**\*.cs" Link="Samples\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
