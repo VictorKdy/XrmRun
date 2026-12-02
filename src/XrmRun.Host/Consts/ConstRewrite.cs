@@ -47,7 +47,7 @@ namespace XrmRun.Host.Consts
         static ConstRewrite Refused(string error) => new ConstRewrite(null, error);
 
         // Const errors start with the const's name: "TimeoutSec: 900 is above max=600.", "Cleanup must be ...".
-        static bool NamesConst(CompileDiagnostic error, string name) =>
+        internal static bool NamesConst(CompileDiagnostic error, string name) =>
             error.Message.StartsWith(name, StringComparison.Ordinal) && error.Message.Length > name.Length && (error.Message[name.Length] == ':' || error.Message[name.Length] == ' ');
 
         // Spec 4.2: true / false, a whole number, or a "string" with no escape sequences, so no quote, backslash or line break.
@@ -71,7 +71,7 @@ namespace XrmRun.Host.Consts
             }
         }
 
-        static bool BreaksLiteral(char c)
+        internal static bool BreaksLiteral(char c)
         {
             var category = char.GetUnicodeCategory(c);
             return c == '"' || c == '\\' || char.IsControl(c) || category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator;

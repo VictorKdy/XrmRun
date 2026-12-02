@@ -53,7 +53,7 @@ namespace XrmRun.Host.Tests
             return server;
         }
 
-        const int Deadline = TestTiming.Deadline;
+        static readonly int Deadline = TestTiming.Deadline;
 
         NamedPipeClientStream Connect(string alias = null)
         {
@@ -280,11 +280,11 @@ namespace XrmRun.Host.Tests
             using (var inHandler = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
             {
-                var server = Started((r, c) => { inHandler.Set(); release.Wait(5000); c.Log("still going"); return "{\"status\":\"Success\"}"; });
+                var server = Started((r, c) => { inHandler.Set(); release.Wait(Deadline); c.Log("still going"); return "{\"status\":\"Success\"}"; });
                 using (var client = Connect())
                 {
                     Send(client, RunLine);
-                    Assert.True(inHandler.Wait(5000));
+                    Assert.True(inHandler.Wait(Deadline));
                     server.Stop();
                     release.Set();
 
@@ -398,7 +398,7 @@ namespace XrmRun.Host.Tests
             using (var both = new CountdownEvent(2))
             {
                 // Each handler waits for the other: one client at a time would never get an answer.
-                Started((r, c) => { both.Signal(); return both.Wait(5000) ? "{\"status\":\"Success\"}" : "{\"status\":\"Failed\"}"; });
+                Started((r, c) => { both.Signal(); return both.Wait(Deadline) ?"{\"status\":\"Success\"}" : "{\"status\":\"Failed\"}"; });
 
                 var replies = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => Ask(RunLine).Last())));
 

@@ -26,9 +26,9 @@ namespace XrmRun.Host.Tests
     {
         readonly string _key = "xrmrun-test-release-" + System.Guid.NewGuid().ToString("N");
 
-        /// <summary>A C# statement for the script: sleeps until the gate opens (at most 20 s, so a failed test leaves no thread behind).</summary>
+        /// <summary>A C# statement for the script: sleeps until the gate opens (at most <see cref="TestTiming.Deadline"/>, so a failed test leaves no thread behind).</summary>
         public string Wait => "{ var waited = System.Diagnostics.Stopwatch.StartNew(); while (System.AppDomain.CurrentDomain.GetData(\"" + _key
-            + "\") == null && waited.ElapsedMilliseconds < 20000) System.Threading.Thread.Sleep(10); }";
+            + "\") == null && waited.ElapsedMilliseconds < " + TestTiming.Deadline + ") System.Threading.Thread.Sleep(10); }";
 
         public void Open() => System.AppDomain.CurrentDomain.SetData(_key, true);
     }

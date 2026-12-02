@@ -8,12 +8,12 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>XrmRun</id>
-    <version>1.2026.11.1</version>
+    <version>1.2026.12.1</version>
     <title>XrmRun</title>
     <authors>VictorKdy</authors>
     <description>XrmToolBox tool that compiles and runs C# scripts stored in a repo against the connected Dataverse environment, by hand or from a coding agent through a local named pipe, inside per-connection limits only you set.</description>
     <summary>Run C# scripts against Dataverse from XrmToolBox, by hand or from a coding agent, inside limits you set.</summary>
-    <releaseNotes>First release.</releaseNotes>
+    <releaseNotes>The tool's logo shows in XrmToolBox's tool list and on its tab.</releaseNotes>
     <license type="expression">MIT</license>
     <projectUrl>https://github.com/VictorKdy/XrmRun</projectUrl>
     <iconUrl>https://raw.githubusercontent.com/VictorKdy/XrmRun/main/docs/images/icon.png</iconUrl>
@@ -40,5 +40,11 @@
     <file src="src\XrmRun.Plugin\bin\Release\net48\cli\XrmRun.Scripts.csproj.template" target="lib\net48\Plugins\XrmRun\cli\" />
     <file src="src\XrmRun.Plugin\bin\Release\net48\cli\AGENT.md" target="lib\net48\Plugins\XrmRun\cli\" />
     <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\SKILL.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\references\boundaries.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\references\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\references\concurrency.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\references\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\references\diagnose.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\references\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\references\flows.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\references\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\references\tests.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\references\" />
+    <file src="src\XrmRun.Plugin\bin\Release\net48\cli\skills\xrmrun\references\user-access.md" target="lib\net48\Plugins\XrmRun\cli\skills\xrmrun\references\" />
   </files>
 </package>

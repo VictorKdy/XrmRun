@@ -70,6 +70,14 @@ try {
     }
 }
 finally { $zip.Dispose() }
+# Files taken from a downloaded package may carry the download mark (Zone.Identifier); the agent CLI runs under
+# -ExecutionPolicy RemoteSigned, which refuses a marked script, so the cli folder's files lose it (XrmRun does the same when it loads). Only that folder.
+$cliFolder = Join-Path $plugins 'XrmRun\cli'
+if (Test-Path -LiteralPath $cliFolder) {
+    foreach ($f in Get-ChildItem -LiteralPath $cliFolder -File -Recurse) {
+        try { Unblock-File -LiteralPath $f.FullName -ErrorAction Stop } catch { Write-Host "Could not remove the download mark of $($f.FullName): $($_.Exception.Message)" }
+    }
+}
 Write-Host "Copied $($copied.Count) files into ${plugins}:"
 $copied | ForEach-Object { Write-Host "  $_" }
 Write-Host 'Done. Start XrmToolBox and open XrmRun from the tool list.'

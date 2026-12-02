@@ -7,17 +7,23 @@ namespace XrmRun.Host.Consts
     /// <summary>A script's consts, read before it compiles: the tagged lines, their errors and the resolved values for params.json (spec 9).</summary>
     sealed class ScriptConsts
     {
-        ScriptConsts(IReadOnlyList<ScriptConst> all, IReadOnlyList<CompileDiagnostic> errors, Dictionary<string, object> hostValues)
+        ScriptConsts(IReadOnlyList<ScriptConst> all, IReadOnlyList<CompileDiagnostic> errors, Dictionary<string, object> hostValues, IReadOnlyList<ScriptScenario> scenarios)
         {
             All = all;
             Errors = errors;
             HostValues = hostValues;
+            Scenarios = scenarios;
         }
 
         /// <summary>The valid tagged const lines, for the side pane later.</summary>
         public IReadOnlyList<ScriptConst> All { get; }
-        /// <summary>One per const line that breaks the grammar; the run ends as CompileError before compiling when there is any.</summary>
+        /// <summary>
+        /// One per const line that breaks the grammar, then one per broken scenario rule (spec 4.6); the run ends as CompileError
+        /// before compiling when there is any.
+        /// </summary>
         public IReadOnlyList<CompileDiagnostic> Errors { get; }
+        /// <summary>The script's valid scenarios, in file order (spec 4.6).</summary>
+        public IReadOnlyList<ScriptScenario> Scenarios { get; }
         Dictionary<string, object> HostValues { get; }
 
         /// <summary>The sanitised ScriptName: the const, else the file name, else Untitled. Names the run folder.</summary>
@@ -55,8 +61,10 @@ namespace XrmRun.Host.Consts
         /// <param name="tag">The connection's environment tag: Prod changes the defaults of Cleanup and TrackChanges.</param>
         public static ScriptConsts Read(string source, string scriptPath, EnvironmentTag tag)
         {
-            var (all, errors) = ConstParser.Parse(source);
-            return new ScriptConsts(all, errors, HostConsts.Resolve(all, scriptPath, tag));
+            var (all, constErrors) = ConstParser.Parse(source);
+            var errors = constErrors.ToList();
+            var scenarios = Consts.Scenarios.Read(source, all, constErrors, errors);
+            return new ScriptConsts(all, errors, HostConsts.Resolve(all, scriptPath, tag), scenarios);
         }
     }
 }

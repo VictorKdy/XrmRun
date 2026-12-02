@@ -63,6 +63,22 @@ namespace XrmRun.Plugin
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 34, IntegralHeight = false, BorderStyle = BorderStyle.None
         };
         readonly Label _historyNote = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 40, ForeColor = SystemColors.GrayText, Padding = new Padding(6, 6, 6, 0), Visible = false };
+        // Spec 10.3: the scenario filter, shown once the history holds a run of a scenario: All scenarios, then each name seen.
+        readonly ComboBox _historyFilter = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Visible = false };
+        const string AllScenarios = "All scenarios";
+        // Spec 10.3: the history lists the shown tab's alias's runs; this box, beside the scenario filter, lists the other aliases'
+        // runs too. Shown once the script has runs of another alias (or while ticked). Its state belongs to the tab.
+        readonly CheckBox _historyAll = new CheckBox { Dock = DockStyle.Right, AutoSize = true, Text = AllEnvironmentsText, Visible = false, Padding = new Padding(4, 0, 0, 0) };
+        internal const string AllEnvironmentsText = "All environments";
+        // The bar that holds the filter and the box, hidden while both are.
+        readonly Panel _historyBar = new Panel { Dock = DockStyle.Top, Height = 24, Visible = false };
+        // The shown tab's alias and tag (the tag runs follow), and its All environments box.
+        string _historyAlias = string.Empty;
+        EnvironmentTag _historyTag = EnvironmentTag.Other;
+        bool _historyAllEnvironments, _historyAllShown;
+        // The runs as read last (the filter shows some of them), and whether any took a scenario (the Scenario column shows then).
+        RunHistory _historyRead = RunHistory.Empty(null);
+        bool _scenarioColumn;
         readonly ContextMenuStrip _historyMenu = new ContextMenuStrip();
         // What the history shows (repo, run root, ScriptName) and the run ends it has seen, so an unchanged refresh reads nothing.
         string _historyKey;
@@ -88,6 +104,9 @@ namespace XrmRun.Plugin
         /// <summary>A click (or Enter) on a run of the history: the tab shown shows its log.</summary>
         public event Action<RunHistoryEntry> PastRunClicked;
 
+        /// <summary>The All environments box was ticked or unticked: the shown tab keeps it, and the history is shown again with it.</summary>
+        public event Action<bool> AllEnvironmentsChanged;
+
         /// <summary>Opens a run folder in Explorer; the self-test swaps it to record the folder instead of opening a window.</summary>
         public Action<string> OpenFolder { get; set; } = folder => Process.Start("explorer.exe", "\"" + folder + "\"");
 
@@ -99,7 +118,17 @@ namespace XrmRun.Plugin
             Controls.Add(new Splitter { Dock = DockStyle.Bottom, Height = 4 });
             _historyPanel.Controls.Add(_history);
             _historyPanel.Controls.Add(_historyNote);
+            _historyBar.Controls.Add(_historyFilter);
+            _historyBar.Controls.Add(_historyAll);
+            _historyPanel.Controls.Add(_historyBar);
             _historyPanel.Controls.Add(_historyTitle);
+            _historyFilter.SelectionChangeCommitted += DebugTraces.Wrap("run history filter pick", (s, e) => FillHistory(keepSelection: true));
+            _tip.SetToolTip(_historyFilter, "Shows the runs of one scenario.");
+            _historyAll.CheckedChanged += DebugTraces.Wrap("run history All environments", (s, e) =>
+            {
+                if (_historyAll.Checked != _historyAllEnvironments) AllEnvironmentsChanged?.Invoke(_historyAll.Checked);
+            });
+            _tip.SetToolTip(_historyAll, "Also lists the runs of this script on the other connections' aliases, with their alias and tag.");
             Controls.Add(_historyPanel);
             Controls.Add(_note);
             Controls.Add(_search);
@@ -114,7 +143,7 @@ namespace XrmRun.Plugin
             };
             _tip.SetToolTip(_connections, "Moves the tab shown to the connection you click.");
             _tip.SetToolTip(_search, "Shows the scripts whose file name contains the text.");
-            _search.TextChanged += (s, e) => Fill();
+            _search.TextChanged += DebugTraces.Wrap("Explorer search typed", (s, e) => Fill());
             _search.HandleCreated += (s, e) => SendMessage(_search.Handle, EmSetCueBanner, (IntPtr)1, "Search scripts");
             _tree.NodeMouseClick += (s, e) =>
             {
@@ -403,20 +432,31 @@ namespace XrmRun.Plugin
         /// <paramref name="policy"/>. Read again off the UI thread when that script changes or <paramref name="runsEnded"/> grew (a
         /// run ended, in any tab: a bridge run too); called at each toolbar refresh, so nothing is read when nothing changed.
         /// </summary>
-        public void ShowHistory(string repoRoot, string scriptName, LayerAPolicy policy, int runsEnded)
+        /// <param name="alias">The shown tab's alias: the history lists its runs (spec 10.3).</param>
+        /// <param name="allEnvironments">The shown tab's All environments box: the other aliases' runs are listed too.</param>
+        public void ShowHistory(string repoRoot, string scriptName, LayerAPolicy policy, int runsEnded, string alias, bool allEnvironments)
         {
-            var key = repoRoot + "|" + policy?.Enforced(out _).RunRoot + "|" + scriptName;
+            var enforced = policy?.Enforced(out _);
+            alias = alias ?? string.Empty;
+            var key = repoRoot + "|" + enforced?.RunRoot + "|" + scriptName;
             var sameScript = key == _historyKey;
-            if (sameScript && runsEnded == _historyRunsEnded) return;
+            var sameView = string.Equals(alias, _historyAlias, StringComparison.OrdinalIgnoreCase) && allEnvironments == _historyAllEnvironments
+                && (enforced?.Tag ?? EnvironmentTag.Other) == _historyTag;
+            if (sameScript && sameView && runsEnded == _historyRunsEnded) return;
             _historyKey = key;
             _historyRunsEnded = runsEnded;
             _historyRepoRoot = repoRoot;
             _historyScriptName = scriptName;
             _historyPolicy = policy;
+            _historyAlias = alias;
+            _historyTag = enforced?.Tag ?? EnvironmentTag.Other;
+            _historyAllEnvironments = allEnvironments;
+            if (_historyAll.Checked != allEnvironments) _historyAll.Checked = allEnvironments;
             if (!sameScript)
             {
                 _historyLimit = RunHistory.PageSize;
                 _historyTitle.Text = HistoryTitle + " · " + scriptName;
+                _historyFilter.Items.Clear(); // another script: all its runs
             }
             ReadHistory(keepSelection: sameScript);
         }
@@ -431,27 +471,75 @@ namespace XrmRun.Plugin
             string repoRoot = _historyRepoRoot, scriptName = _historyScriptName;
             var policy = _historyPolicy;
             var limit = _historyLimit;
+            // historyalias: the history lists every alias's runs whatever the box says (the per-alias history case FAILS).
+            var alias = SelfTest.BreakHistoryAlias ? null : _historyAlias;
+            var all = _historyAllEnvironments;
             RunHistory history;
-            try { history = await Task.Run(() => ScriptHost.ReadRunHistory(repoRoot, scriptName, policy, limit)); }
+            try { history = await Task.Run(() => ScriptHost.ReadRunHistory(repoRoot, scriptName, policy, limit, alias, all)); }
             catch (Exception unexpected) { history = RunHistory.Empty("XrmRun can't read the run history: " + unexpected.Message); } // nothing may escape an async void
             if (reading != _historyReading || IsDisposed) return;
             HistoryReads++;
+            _historyRead = history;
+            ShowHistoryFilter();
+            FillHistory(keepSelection);
+            _historyNote.Text = history.Note ?? "";
+            _historyNote.Visible = history.Note != null;
+        }
+
+        // Spec 10.3: the filter lists All scenarios, then each scenario seen in the runs read ((file values) first), and keeps the pick
+        // while it is still there. Hidden, and the Scenario column too, while no run took a scenario.
+        void ShowHistoryFilter()
+        {
+            var seen = _historyRead.Entries.Where(e => e.Problem == null).Select(e => e.Scenario).Distinct().ToList();
+            _scenarioColumn = seen.Any(s => s != null);
+            var items = new[] { AllScenarios }.Concat(seen.OrderBy(s => s != null).ThenBy(s => s, StringComparer.CurrentCulture).Select(s => s ?? ScenarioSeries.FileValues)).ToList();
+            var picked = _historyFilter.SelectedItem as string;
+            if (!_historyFilter.Items.Cast<string>().SequenceEqual(items))
+            {
+                _historyFilter.BeginUpdate();
+                _historyFilter.Items.Clear();
+                _historyFilter.Items.AddRange(items.Cast<object>().ToArray());
+                _historyFilter.EndUpdate();
+            }
+            _historyFilter.SelectedIndex = Math.Max(0, items.IndexOf(picked ?? AllScenarios));
+            _historyFilter.Visible = _scenarioColumn;
+            // Visible reads false while the window is minimized, so whether the box shows is kept here.
+            _historyAllShown = _historyRead.OtherEnvironments > 0 || _historyAllEnvironments;
+            _historyAll.Visible = _historyAllShown;
+            _historyBar.Visible = _scenarioColumn || _historyAllShown;
+        }
+
+        // The runs read that the filter keeps, then Show more when older runs are left out.
+        void FillHistory(bool keepSelection)
+        {
+            var history = _historyRead;
+            var filter = _historyFilter.SelectedIndex > 0 ? (string)_historyFilter.SelectedItem : null;
+            var shown = history.Entries.Where(e => filter == null || (e.Problem == null && e.ScenarioText == filter)).ToList();
             var selected = keepSelection ? (_history.SelectedItem as RunHistoryEntry)?.RunId : null;
             _history.BeginUpdate();
             try
             {
                 _history.Items.Clear();
-                foreach (var entry in history.Entries) _history.Items.Add(entry);
+                foreach (var entry in shown) _history.Items.Add(entry);
                 if (history.HasMore) _history.Items.Add(new ShowMoreItem { Left = history.Total - history.Entries.Count });
                 if (selected != null)
-                    for (var i = 0; i < history.Entries.Count; i++)
-                        if (history.Entries[i].RunId == selected) _history.SelectedIndex = i;
+                    for (var i = 0; i < shown.Count; i++)
+                        if (shown[i].RunId == selected) _history.SelectedIndex = i;
             }
             finally { _history.EndUpdate(); }
-            _historyNote.Text = history.Note ?? "";
-            _historyNote.Visible = history.Note != null;
             _tipIndex = -1;
             _tip.SetToolTip(_history, "");
+        }
+
+        /// <summary>The filter's items, the one picked first marked with "> "; empty while it is hidden (self-test).</summary>
+        public IReadOnlyList<string> HistoryFilterItems => !_scenarioColumn ? new List<string>()
+            : _historyFilter.Items.Cast<string>().Select((s, i) => (i == _historyFilter.SelectedIndex ? "> " : "") + s).ToList();
+
+        /// <summary>Picks a filter item, as the user's pick does (self-test).</summary>
+        public void FilterHistory(string item)
+        {
+            _historyFilter.SelectedItem = item;
+            FillHistory(keepSelection: true);
         }
 
         void ClickHistoryItem(int index)
@@ -483,7 +571,7 @@ namespace XrmRun.Plugin
             if (index == _tipIndex) return;
             _tipIndex = index;
             var entry = index >= 0 && index < _history.Items.Count ? _history.Items[index] as RunHistoryEntry : null;
-            _tip.SetToolTip(_history, entry == null ? "" : entry.Details + "\n" + entry.Folder + "\nClick to show its log. Right-click to open its folder.");
+            _tip.SetToolTip(_history, entry == null ? "" : (_historyAllEnvironments ? entry.DetailsWithTag : entry.Details) + "\n" + entry.Folder + "\nClick to show its log. Right-click to open its folder.");
         }
 
         static readonly Color SuccessColor = Color.FromArgb(0x15, 0x80, 0x3d), FailedColor = Color.FromArgb(0xb9, 0x1c, 0x1c), BlockedColor = Color.FromArgb(0xc2, 0x41, 0x0c);
@@ -517,12 +605,47 @@ namespace XrmRun.Plugin
             if (_bold == null) _bold = new Font(Font, FontStyle.Bold);
             var statusWidth = TextRenderer.MeasureText(e.Graphics, entry.Status, _bold, top.Size, flags).Width;
             TextRenderer.DrawText(e.Graphics, entry.Status, _bold, top, StatusColor(entry.Status), flags);
-            TextRenderer.DrawText(e.Graphics, entry.RunId, Font, new Rectangle(top.X + statusWidth, top.Y, Math.Max(0, top.Width - statusWidth), top.Height), SystemColors.ControlText, flags);
-            TextRenderer.DrawText(e.Graphics, entry.Details, Font, bottom, SystemColors.GrayText, flags);
+            // Spec 10.3: the Checks column on the right (2/3, in the error colour when one failed).
+            var checks = entry.ChecksText;
+            var checksWidth = checks.Length == 0 ? 0 : TextRenderer.MeasureText(e.Graphics, checks, Font, top.Size, flags).Width;
+            if (checksWidth > 0)
+                TextRenderer.DrawText(e.Graphics, checks, Font, new Rectangle(top.Right - checksWidth, top.Y, checksWidth, top.Height), entry.AnyCheckFailed ? FailedColor : SystemColors.GrayText, flags);
+            // Then the Scenario column once a run of the history took one, the run id under it; else the run id.
+            var middle = new Rectangle(top.X + statusWidth, top.Y, Math.Max(0, top.Width - statusWidth - checksWidth - 4), top.Height);
+            var scenario = _scenarioColumn && entry.Problem == null;
+            TextRenderer.DrawText(e.Graphics, scenario ? entry.ScenarioText : entry.RunId, Font, middle, scenario ? ParamsPane.ScenarioColor : SystemColors.ControlText, flags);
+            // Spec 10.3: under All environments each run names its alias and tag; a run of another tag than the tab's ends with that tag
+            // as a chip in its colour (Prod in red).
+            var details = _historyAllEnvironments ? entry.DetailsWithTag : entry.Details;
+            if (_historyAllEnvironments && entry.HasOtherTag(_historyTag.ToString()))
+            {
+                var chipText = entry.Tag;
+                var chipWidth = TextRenderer.MeasureText(e.Graphics, chipText, Font, bottom.Size, flags).Width + 6;
+                var chip = new Rectangle(bottom.Right - chipWidth, bottom.Y + 1, chipWidth, bottom.Height - 2);
+                using (var back = new SolidBrush(TagColors.Of(Enum.TryParse(entry.Tag, true, out EnvironmentTag tag) ? tag : EnvironmentTag.Other))) e.Graphics.FillRectangle(back, chip);
+                TextRenderer.DrawText(e.Graphics, chipText, Font, chip, Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                bottom.Width = Math.Max(0, bottom.Width - chipWidth - 4);
+            }
+            TextRenderer.DrawText(e.Graphics, scenario ? entry.RunIdOnly + " · " + details : details, Font, bottom, SystemColors.GrayText, flags);
         }
 
-        /// <summary>The history as listed, one line per item: <c>Success 20261130-115210-a3f9 | dev · Manual · DryRun · 8.3 s</c> (self-test).</summary>
-        public IReadOnlyList<string> HistoryLines => _history.Items.Cast<object>().Select(i => i is RunHistoryEntry e ? e.Status + " " + e.RunId + " | " + e.Details : i.ToString()).ToList();
+        /// <summary>
+        /// The history as listed, one line per item: <c>Success 20261130-115210-a3f9 | dev · Manual · DryRun · 8.3 s</c>, then
+        /// <c> | scenario Outlook</c> while the Scenario column shows and <c> | checks 2/3</c> (<c>2/3 failed</c> in the error colour) for a run with checks (self-test).
+        /// Under All environments the details name the tag too (<c>uat · UAT · Manual ...</c>), and a run of another tag than the tab's
+        /// ends with <c> | other tag UAT</c>.
+        /// </summary>
+        public IReadOnlyList<string> HistoryLines => _history.Items.Cast<object>().Select(i => i is RunHistoryEntry e
+            ? e.Status + " " + e.RunId + " | " + (_historyAllEnvironments ? e.DetailsWithTag : e.Details) + (_scenarioColumn && e.Problem == null ? " | scenario " + e.ScenarioText : "")
+                + (e.ChecksText.Length == 0 ? "" : " | checks " + e.ChecksText + (e.AnyCheckFailed ? " failed" : ""))
+                + (_historyAllEnvironments && e.HasOtherTag(_historyTag.ToString()) ? " | other tag " + e.Tag : "")
+            : i.ToString()).ToList();
+
+        /// <summary>The All environments box as shown: null while hidden, else whether it is ticked (self-test).</summary>
+        public bool? HistoryAllEnvironmentsShown => _historyAllShown ? _historyAll.Checked : (bool?)null;
+
+        /// <summary>Ticks or unticks the All environments box, as the user's click does (self-test).</summary>
+        public void TickAllEnvironments(bool ticked) => _historyAll.Checked = ticked;
 
         /// <summary>The runs listed, newest first (self-test).</summary>
         public IReadOnlyList<RunHistoryEntry> HistoryEntries => _history.Items.OfType<RunHistoryEntry>().ToList();
@@ -532,6 +655,20 @@ namespace XrmRun.Plugin
 
         /// <summary>A click on the history item at this index, as the user's click does (self-test).</summary>
         public void ClickHistory(int index) => ClickHistoryItem(index);
+
+        /// <summary>Opens the history's right-click menu on the run at this index, as a right-click does (self-test); false when shut.</summary>
+        public bool ShowHistoryMenu(int index)
+        {
+            _history.SelectedIndex = index;
+            _historyMenu.Show(_history, new Point(10, _history.GetItemRectangle(index).Bottom - 4));
+            return _historyMenu.Visible;
+        }
+
+        /// <summary>The history's right-click menu (self-test).</summary>
+        public ContextMenuStrip HistoryMenu => _historyMenu;
+
+        /// <summary>The scenario filter over the history (self-test).</summary>
+        public ComboBox HistoryFilter => _historyFilter;
 
         /// <summary>The menu's "Open the run folder" on the run at this index (self-test).</summary>
         public void OpenRunFolderAt(int index) => OpenRunFolder(index);

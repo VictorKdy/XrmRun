@@ -179,5 +179,56 @@ namespace XrmRun.Core.Tests
         {
             Assert.Equal("The request asks for step 2 and for all steps. Send one of them.", Refusal(new BridgeRequest(BridgeCommand.Run, Repo + @"\a.cs", 2, true).ToLine()));
         }
+
+        [Fact]
+        public void A_run_of_one_scenario_survives_a_round_trip()
+        {
+            var got = Parsed(new BridgeRequest(BridgeCommand.Run, Repo + @"\a.cs", 2, false, "Slow flow").ToLine());
+
+            Assert.Equal("Slow flow", got.Scenario);
+            Assert.False(got.AllScenarios);
+            Assert.Equal(2, got.Step);
+        }
+
+        [Fact]
+        public void A_run_of_every_scenario_survives_a_round_trip()
+        {
+            var got = Parsed(new BridgeRequest(BridgeCommand.Run, Repo + @"\a.cs", null, true, allScenarios: true).ToLine());
+
+            Assert.Null(got.Scenario);
+            Assert.True(got.AllScenarios);
+        }
+
+        // Old clients never send them: the line stays the one every XrmRun took.
+        [Fact]
+        public void A_request_without_scenarios_has_no_scenario_fields()
+        {
+            Assert.Equal("{\"v\":1,\"cmd\":\"run\",\"path\":\"C:\\\\repos\\\\contoso\\\\a.cs\",\"step\":null,\"all\":true}", new BridgeRequest(BridgeCommand.Run, Repo + @"\a.cs", null, true).ToLine());
+        }
+
+        [Fact]
+        public void A_scenario_and_all_scenarios_together_are_refused()
+        {
+            Assert.Equal("The request asks for scenario \"Outlook\" and for all scenarios. Send one of them.",
+                Refusal("{\"v\":1,\"cmd\":\"run\",\"path\":\"C:\\\\repos\\\\contoso\\\\a.cs\",\"scenario\":\"Outlook\",\"allScenarios\":true}"));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("  ")]
+        public void An_empty_scenario_is_refused(string scenario)
+        {
+            Assert.Equal("The request's scenario is empty. Send a scenario's name, or leave scenario out for the file's values.",
+                Refusal("{\"v\":1,\"cmd\":\"run\",\"path\":\"C:\\\\repos\\\\contoso\\\\a.cs\",\"scenario\":\"" + scenario + "\"}"));
+        }
+
+        [Fact]
+        public void A_validate_leaves_the_scenario_fields_out()
+        {
+            var got = Parsed("{\"v\":1,\"cmd\":\"validate\",\"path\":\"C:\\\\repos\\\\contoso\\\\a.cs\",\"scenario\":\"Outlook\",\"allScenarios\":true}");
+
+            Assert.Null(got.Scenario);
+            Assert.False(got.AllScenarios);
+        }
     }
 }

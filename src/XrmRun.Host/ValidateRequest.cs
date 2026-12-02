@@ -34,6 +34,12 @@ namespace XrmRun.Host
         /// <summary>The repo root, so the result names the file relative to it; null leaves the path full.</summary>
         public string RepoRoot { get; set; }
 
+        /// <summary>
+        /// The scripts folder (spec 10.3, Settings window), a full path: the script's <c>// @include</c> paths are relative to it
+        /// (spec 4.2). Null: <see cref="RepoRoot"/>; with neither, a script with an @include line can't be validated.
+        /// </summary>
+        public string ScriptsRoot { get; set; }
+
         /// <summary>The script file, or null for a buffer never saved. Its name without <c>.cs</c> is the ScriptName.</summary>
         public string ScriptPath { get; set; }
     }

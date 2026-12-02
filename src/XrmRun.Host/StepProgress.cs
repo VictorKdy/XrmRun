@@ -43,6 +43,15 @@ namespace XrmRun.Host
 
         public void SetCleanup(StepStatus status) => ChangeCleanup(cleanup => cleanup?.With(status));
 
+        /// <summary>Adds a check to step <paramref name="number"/> while it runs; a step that has ended takes none.</summary>
+        public void AddCheck(int number, CheckResult check) =>
+            Change(steps => steps.Any(s => s.Number == number && s.Status == StepStatus.Running)
+                ? steps.Select(s => s.Number == number ? s.WithCheck(check) : s).ToArray()
+                : null);
+
+        /// <summary>Adds a check to the cleanup while it runs.</summary>
+        public void AddCleanupCheck(CheckResult check) => ChangeCleanup(cleanup => cleanup?.Status == StepStatus.Running ? cleanup.WithCheck(check) : null);
+
         /// <summary>The cleanup is about to run while the steps' script survives a Force stop (spec 6.7).</summary>
         public void SetCleanupBesideSurvivingScript() => ChangeCleanup(cleanup => cleanup?.AsBesideSurvivingScript());
 

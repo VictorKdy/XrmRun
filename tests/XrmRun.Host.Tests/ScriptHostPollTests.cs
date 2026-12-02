@@ -33,7 +33,7 @@ namespace XrmRun.Host.Tests
                 }
             };
             var task = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(task.Wait(TimeSpan.FromSeconds(20)), "The run did not end within 20 s.");
+            Assert.True(task.Wait(TestTiming.Hung), "The run did not end.");
             return task.Result;
         }
 
@@ -63,8 +63,16 @@ public class WaitForChild : IScript
             var lines = PollLines(result);
             Assert.Equal(3, lines.Length);
             Assert.StartsWith("PollUntil · attempt 1 · 0.0 s · nothing yet", lines[0]);
-            Assert.Matches(@"^PollUntil · attempt 2 · 1\.\d s · nothing yet$", lines[1]);
-            Assert.Matches(@"^PollUntil · attempt 3 · 2\.\d s · found$", lines[2]);
+            // Each attempt comes at least one interval after the one before; a loaded PC may add to it, never take from it.
+            Assert.True(SecondsOf(lines[1], @"^PollUntil · attempt 2 · (\d+\.\d) s · nothing yet$") >= 1.0, lines[1]);
+            Assert.True(SecondsOf(lines[2], @"^PollUntil · attempt 3 · (\d+\.\d) s · found$") >= 2.0, lines[2]);
+        }
+
+        static double SecondsOf(string line, string pattern)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(line, pattern);
+            Assert.True(match.Success, line);
+            return double.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
         }
 
         [Fact]
@@ -81,7 +89,7 @@ public class WaitForChild : IScript
         }
 
         [Fact]
-        public void Cancel_during_a_PollUntil_wait_ends_the_run_Cancelled_within_a_second_without_waiting_the_interval()
+        public void Cancel_during_a_PollUntil_wait_ends_the_run_Cancelled_without_waiting_the_interval()
         {
             var clicked = new System.Diagnostics.Stopwatch();
             var result = Run(@"ctx.PollUntil<string>(() => { if (++_attempts == 2) ctx.Log(""cancel now""); return null; }, 120, 5); ctx.Log(""after poll"");",
@@ -89,7 +97,8 @@ public class WaitForChild : IScript
             clicked.Stop();
 
             Assert.Equal(RunStatus.Cancelled, result.Status);
-            Assert.True(clicked.ElapsedMilliseconds < 1000, "The run took " + clicked.ElapsedMilliseconds + " ms to stop after Cancel.");
+            // Well under the 5 s interval the wait would have taken (the time also covers the run's end: run folder, log).
+            Assert.True(clicked.ElapsedMilliseconds < TestTiming.Scale(4000), "The run took " + clicked.ElapsedMilliseconds + " ms to stop after Cancel.");
             Assert.Equal(2, PollLines(result).Length);
             Assert.DoesNotContain("after poll", result.Log);
             Assert.DoesNotContain("step 2 ran", result.Log);

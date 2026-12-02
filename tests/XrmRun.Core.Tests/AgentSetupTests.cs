@@ -29,7 +29,8 @@ namespace XrmRun.Core.Tests
         {
             var line = Lines(new AgentSetup(Folder).Snippet).Single(l => l.Contains("SKILL.md"));
             Assert.Contains("\"" + Folder + "\\cli\\skills\\xrmrun\\SKILL.md\"", line);
-            Assert.Contains(@" .claude\skills\xrmrun\SKILL.md", line);
+            // The whole folder: SKILL.md links to its references\ files.
+            Assert.Contains(@"copy its folder (SKILL.md and references\) into this repo as .claude\skills\xrmrun\.", line);
         }
 
         [Fact]
@@ -64,15 +65,29 @@ namespace XrmRun.Core.Tests
         public void Command_runs_the_cli_in_Windows_PowerShell_with_its_full_path_quoted()
         {
             var setup = new AgentSetup(Folder);
-            Assert.Equal("powershell -NoProfile -ExecutionPolicy Bypass -File \"" + Folder + "\\cli\\xrmrun.ps1\" status", setup.Command("status"));
+            Assert.Equal("powershell -NoProfile -ExecutionPolicy RemoteSigned -File \"" + Folder + "\\cli\\xrmrun.ps1\" status", setup.Command("status"));
+        }
+
+        // Agents in auto mode refuse a command holding -ExecutionPolicy Bypass but accept RemoteSigned (for that process only, needed
+        // since Windows PowerShell defaults to Restricted), so the snippet and every file quoting it set RemoteSigned and nothing else.
+        [Fact]
+        public void The_snippet_the_guide_and_the_skill_set_no_execution_policy_but_RemoteSigned()
+        {
+            var guide = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data", "AGENT.md"));
+            foreach (var (name, text) in new[] { ("snippet", new AgentSetup(Folder).Snippet), ("AGENT.md", guide) }.Concat(SkillFiles))
+            {
+                foreach (Match m in Regex.Matches(text, @"-ExecutionPolicy\s+(\w+)", RegexOptions.IgnoreCase))
+                    Assert.True(m.Groups[1].Value == "RemoteSigned", name + " sets the execution policy " + m.Groups[1].Value);
+                Assert.True(!Regex.IsMatch(text, @"\b(Bypass|Unrestricted)\b"), name + " names Bypass or Unrestricted");
+            }
         }
 
         [Fact]
         public void Snippet_gives_validate_run_and_status_with_the_installed_path()
         {
             var lines = Lines(new AgentSetup(Folder).Snippet);
-            Assert.Contains(lines, l => l.EndsWith(" powershell -NoProfile -ExecutionPolicy Bypass -File \"" + Folder + "\\cli\\xrmrun.ps1\" validate <path> [-Quiet]", StringComparison.Ordinal));
-            Assert.Contains(lines, l => l.Contains("xrmrun.ps1\" run <path> [-All | -Step N] [-TimeoutSec 1800] [-Quiet]"));
+            Assert.Contains(lines, l => l.EndsWith(" powershell -NoProfile -ExecutionPolicy RemoteSigned -File \"" + Folder + "\\cli\\xrmrun.ps1\" validate <path> [-Quiet]", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains("xrmrun.ps1\" run <path> [-All | -Step N] [-Scenario <name> | -AllScenarios] [-TimeoutSec 1800] [-Quiet]"));
             Assert.Contains(lines, l => l.EndsWith("xrmrun.ps1\" status", StringComparison.Ordinal));
         }
 
@@ -83,6 +98,15 @@ namespace XrmRun.Core.Tests
             Assert.Contains("XRMRUN-RESULT", snippet);
             foreach (var code in new[] { "0 Success or Valid", "1 Failed", "2 CompileError", "3 Blocked", "4 Cancelled", "5 TimedOut", "10 no result" })
                 Assert.Contains(code, snippet);
+        }
+
+        [Fact]
+        public void Snippet_exit_codes_follow_the_run_status_exit_codes()
+        {
+            var line = Lines(new AgentSetup(Folder).Snippet).Single(l => l.Contains("Exit codes: "));
+            foreach (RunStatus status in Enum.GetValues(typeof(RunStatus)))
+                Assert.Contains(" " + status.ExitCode() + " " + status, line);
+            Assert.Contains(", " + RunStatusExtensions.NoResultExitCode + " no result (", line);
         }
 
         [Fact]
@@ -128,21 +152,60 @@ namespace XrmRun.Core.Tests
         static readonly string Skill = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data", "xrmrun-skill.md")).Replace("\r\n", "\n");
         static readonly AgentSetup Placeholder = new AgentSetup("<XrmRun folder>");
 
+        // Its reference files (skills/xrmrun/references/*.md), by file name, which quote commands the same way.
+        static readonly string ReferencesFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data", "xrmrun-skill-references");
+        static readonly (string Name, string Text)[] References = Directory.GetFiles(ReferencesFolder, "*.md").OrderBy(f => f, StringComparer.Ordinal)
+            .Select(f => (Path.GetFileName(f), File.ReadAllText(f).Replace("\r\n", "\n"))).ToArray();
+        static readonly (string Name, string Text)[] SkillFiles = new[] { ("SKILL.md", Skill) }.Concat(References).ToArray();
+
         [Fact]
         public void Skill_quotes_only_cli_commands_and_options_the_snippet_gives()
         {
-            var quoted = Regex.Matches(Skill, "`xrmrun\\.ps1 ([^`]+)`").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
-            Assert.Contains("status", quoted);
-            Assert.Contains("validate <path> -Quiet", quoted);
-            Assert.Contains("run <path> -Quiet", quoted);
-            foreach (var arguments in quoted)
+            var inSkill = Regex.Matches(Skill, "`xrmrun\\.ps1 ([^`]+)`").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+            Assert.Contains("status", inSkill);
+            Assert.Contains("validate <path> -Quiet", inSkill);
+            Assert.Contains("run <path> -Quiet", inSkill);
+            foreach (var (name, text) in SkillFiles)
+                foreach (var arguments in Regex.Matches(text, "`xrmrun\\.ps1 ([^`]+)`").Cast<Match>().Select(m => m.Groups[1].Value))
+                {
+                    var tokens = Tokens(arguments);
+                    var given = Placeholder.SnippetCommand(tokens[0]);
+                    Assert.True(given != null, "the snippet gives no '" + tokens[0] + "' command, quoted in " + name + " as: " + arguments);
+                    var options = Tokens(given.Substring(Placeholder.Command("").Length));
+                    foreach (var token in tokens)
+                        Assert.True(options.Contains(token), "the snippet's '" + tokens[0] + "' command has no '" + token + "', quoted in " + name + " as: " + arguments);
+                }
+        }
+
+        // A command outside backticks (a code block line) would escape the check above.
+        [Fact]
+        public void Skill_files_quote_cli_commands_only_inline()
+        {
+            foreach (var (name, text) in SkillFiles)
             {
-                var tokens = Tokens(arguments);
-                var given = Placeholder.SnippetCommand(tokens[0]);
-                Assert.True(given != null, "the snippet gives no '" + tokens[0] + "' command, quoted in the skill as: " + arguments);
-                var options = Tokens(given.Substring(Placeholder.Command("").Length));
-                foreach (var token in tokens)
-                    Assert.True(options.Contains(token), "the snippet's '" + tokens[0] + "' command has no '" + token + "', quoted in the skill as: " + arguments);
+                var bare = Regex.Matches(text, @"(?m)^[ \t>]*(?:PS[^>]*> )?xrmrun\.ps1 .*$").Cast<Match>().Select(m => m.Value).FirstOrDefault();
+                Assert.True(bare == null, name + " quotes a command outside backticks: " + bare);
+            }
+        }
+
+        // SKILL.md sends the agent to each reference file, one level deep, and every relative link of the skill reaches a shipped file.
+        [Fact]
+        public void Skill_links_every_reference_file_and_each_link_resolves()
+        {
+            Assert.NotEmpty(References);
+            foreach (var (name, _) in References)
+                Assert.Contains("](references/" + name + ")", Skill);
+            var shipped = SkillFiles.Select(f => f.Name == "SKILL.md" ? "SKILL.md" : "references/" + f.Name).ToList();
+            foreach (var (name, text) in SkillFiles)
+            {
+                var dir = name == "SKILL.md" ? "" : "references/";
+                foreach (Match m in Regex.Matches(text, @"\]\(([^)#\s]+)(#[^)]*)?\)"))
+                {
+                    var target = m.Groups[1].Value;
+                    if (Regex.IsMatch(target, "^[a-z][a-z0-9+.-]*:")) continue;
+                    var resolved = target.StartsWith("../", StringComparison.Ordinal) ? target.Substring(3) : dir + target;
+                    Assert.True(shipped.Contains(resolved), name + " links to " + target + ", which the skill folder doesn't hold");
+                }
             }
         }
 
@@ -163,7 +226,7 @@ namespace XrmRun.Core.Tests
             var line = Lines(Placeholder.Snippet).Single(l => l.Contains("Exit codes: "));
             var codes = Regex.Matches(line.Substring(line.IndexOf("Exit codes: ", StringComparison.Ordinal)), @"(\d+) ([A-Za-z ]+)").Cast<Match>()
                 .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value.Trim());
-            var named = Regex.Matches(Skill, @"exit (\d+) \(([^)]+)\)").Cast<Match>().ToList();
+            var named = SkillFiles.SelectMany(f => Regex.Matches(f.Text, @"exit (\d+) \(([^)]+)\)").Cast<Match>()).ToList();
             Assert.NotEmpty(named);
             foreach (var m in named)
             {

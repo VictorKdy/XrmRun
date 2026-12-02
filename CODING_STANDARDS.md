@@ -6,7 +6,7 @@ The reviewer checks every diff against this file. Each rule is checkable. Source
 
 | Folder | Target | Holds | May reference |
 |---|---|---|---|
-| `src/XrmRun.Abstractions/` | netstandard2.0 | `IScript`, `Ctx`, `[Step]`, `[Cleanup]`, and the types `Ctx` hands the script (`RunInfo`, `RunMode`, `RunStatus`) | nothing |
+| `src/XrmRun.Abstractions/` | netstandard2.0 | `IScript`, `Ctx`, `[Step]`, `[Cleanup]`, `[Scenario]`, and the types `Ctx` hands the script (`RunInfo`, `RunMode`, `RunStatus`) | nothing |
 | `src/XrmRun.Core/` | netstandard2.0 | const parser, message classifier, policy, run model, JSON contracts | Abstractions |
 | `src/XrmRun.Host/` | net48 | script host: const parser, compiler, runner (steps, state, cancel, cleanup), service wrapper, run-folder writer. One entry point: run a script source against an alias and an `IOrganizationService`, return the run result. Read-only helpers beside it for the UI (`ScriptHost.ReadSteps`: a source's steps, from its syntax, nothing run; `ScriptHost.ReadScriptTree`: the Explorer's tree of a folder; `ScriptHost.ReadRunHistory` and `ReadRunLog`: a script's run folders and a past run's log). The bridge server (`BridgeServer`: pipe, ACL, alias lock, discovery file, its own threads) | Core, Abstractions, Roslyn, Dataverse SDK (`Microsoft.Xrm.Sdk`), Newtonsoft.Json (compile only, provided by XrmToolBox) |
 | `src/XrmRun.Plugin/` | net48 | XrmToolBox tool: UI, the bridge of each tab's connection (start, stop, toolbar, request handler), key routing; calls Host | Host, Core, Abstractions, XrmToolBox |
@@ -15,7 +15,7 @@ The reviewer checks every diff against this file. Each rule is checkable. Source
 | `cli/xrmrun.ps1` | PS 5.1 and PS 7 | agent CLI, a pipe client | nothing |
 | `cli/XrmRun.Scripts.csproj.template` | net48 | a scripts repo's csproj for `dotnet build` (spec 4.1) | the installed `XrmRun.Abstractions.dll`, Microsoft.CrmSdk.CoreAssemblies |
 | `samples/scripts/`, `docs/` | | sample scripts, the agent guide | |
-| `skills/xrmrun/` | | the agent skill a user copies into a scripts repo; `AgentSetupTests` checks the commands it quotes against the agent snippet | |
+| `skills/xrmrun/` | | the agent skill a user copies into a scripts repo (`SKILL.md` and its `references/`, one level deep); `AgentSetupTests` checks the commands every file quotes against the agent snippet, and its links | |
 | `scripts/` | | what the user runs (first line = exact command), such as `pack.ps1` | |
 | `XrmRun.nuspec`, `.github/workflows/ci.yml` | | the package (spec §13.5) and the CI workflow | |
 | `scripts/dev/` | | tools for agents (setup, self-test, checks) | |
@@ -32,7 +32,7 @@ The reviewer checks every diff against this file. Each rule is checkable. Source
 ## Dependencies and deployment (ADR-0001, spec §13.2)
 
 - Plugin references XrmToolBoxPackage with `PrivateAssets="all"` and `ExcludeAssets="runtime"`: no XrmToolBox, SDK, Newtonsoft.Json, MEF or MscrmTools DLL is copied to the output or the package.
-- `Plugins\` receives only `XrmRun.dll` and its PDB. Everything else goes to `Plugins\XrmRun\`: Microsoft.CodeAnalysis, Microsoft.CodeAnalysis.CSharp, System.Collections.Immutable, System.Reflection.Metadata, System.Text.Encoding.CodePages, ICSharpCode.AvalonEdit (the `XtbPrivateDlls` list of the Plugin project). The agent CLI, the scripts csproj template, the agent guide (`docs/AGENT.md`) and the agent skill (`skills/xrmrun/SKILL.md`, as `cli\skills\xrmrun\SKILL.md`) go to `Plugins\XrmRun\cli\` (the `XtbPrivateFiles` list, sub-folders kept); code finds them from the folder `XrmRun.Abstractions.dll` was loaded from, never a fixed path.
+- `Plugins\` receives only `XrmRun.dll` and its PDB. Everything else goes to `Plugins\XrmRun\`: Microsoft.CodeAnalysis, Microsoft.CodeAnalysis.CSharp, System.Collections.Immutable, System.Reflection.Metadata, System.Text.Encoding.CodePages, ICSharpCode.AvalonEdit (the `XtbPrivateDlls` list of the Plugin project). The agent CLI, the scripts csproj template, the agent guide (`docs/AGENT.md`) and the agent skill (`skills/xrmrun/SKILL.md` and every file of `skills/xrmrun/references/`, as `cli\skills\xrmrun\...`; `pack.ps1` fails on one left out) go to `Plugins\XrmRun\cli\` (the `XtbPrivateFiles` list, sub-folders kept); code finds them from the folder `XrmRun.Abstractions.dll` was loaded from, never a fixed path.
 - Never ship System.Memory, System.Buffers, System.Runtime.CompilerServices.Unsafe, System.Threading.Tasks.Extensions, System.Numerics.Vectors.
 - Roslyn stays on 4.14.x; AvalonEdit on the net462 build (6.3.x). A package change in the private folder reruns the self-test (below).
 - The plugin class registers the `Plugins\XrmRun\` `AssemblyResolve` handler in its static constructor, before any Roslyn or AvalonEdit type is touched.
@@ -66,6 +66,7 @@ pwsh -File scripts\setup-xtb.ps1                                  # creates or r
 - Bump `AssemblyVersion` (and keep it equal to `Version` and the nuspec version; `scripts\pack.ps1` refuses otherwise) when export metadata changes.
 - `.github/workflows/ci.yml` runs only commands that also run locally; `pwsh -File scripts\dev\check-ci-workflow.ps1` parses it (a dev-only need: Python with PyYAML) and runs them. Its publish job stays `if: ${{ false }}` until the user turns it on.
 - Build with the .NET SDK and hand-written SDK-style projects; no Visual Studio solution step is required.
+- SDK floor: 8 (`global.json`, `rollForward: latestMajor`: any SDK 8 or later builds). The C# version is set once, in the git-tracked `Directory.Build.props` (`LangVersion` 12, the newest SDK 8 knows); no project sets `LangVersion`, and none uses `latest`, because a new SDK's language version can bind existing code differently (C# 14 bound `string[].Reverse()` to the span overload). Raise it only together with the floor. Scripts are not affected: `ScriptCompiler` parses with `LanguageVersion.Latest` of XrmRun's own Roslyn (4.14.x, C# 13), and `cli/XrmRun.Scripts.csproj.template` keeps `latest`, since it builds in the user's scripts repo with whatever SDK they have.
 
 ## Verification inside XrmToolBox (ADR-0005)
 
@@ -84,3 +85,4 @@ pwsh -File scripts\setup-xtb.ps1                                  # creates or r
 - Pure and fast: no files outside a temp folder the test creates and deletes, no network, no XrmToolBox, no Dataverse.
 - Every classification, policy and const-parser rule in the spec has at least one test, including the refusing cases (Unknown = Deny, `Blocked` reasons).
 - A bug fix starts with a failing test.
+- Timing (Host tests, `TestTiming`): wait on a signal (an event, a task, a log line, a hook the code exposes), never a fixed delay. A wait for what must happen uses `TestTiming.Deadline` / `Hung`, a generous limit that only stops a hung test. A duration the test checks or a product delay it injects (Force stop's offer, an approval timeout, "well under the interval") goes through `TestTiming.Scale(ms)`, which multiplies by `XRMRUN_TEST_TIME_SCALE` (default 1; e.g. 3 on a slow PC); product defaults stay as they are. A wait that checks something does *not* happen (a few hundred ms) stays short and unscaled: a slow machine only makes it pass more easily. `pwsh -File scripts\dev\run-under-cpu-load.ps1 -Suite Host -Cores 2` runs the suite on a loaded PC.

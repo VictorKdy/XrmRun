@@ -3,7 +3,7 @@
 # Builds XrmRun in Release and packs the XrmToolBox package (XrmRun.nuspec, spec 13.5) into artifacts\, locally. Publishes nothing.
 # Refuses to pack when the nuspec version, the Plugin project's Version and AssemblyVersion, and the built XrmRun.dll's assembly
 # version are not all equal (1.YYYY.M.N), then checks the package holds exactly XrmRun.dll under Plugins\, the Plugin project's
-# XtbPrivateDlls and XtbPrivateFiles under Plugins\XrmRun\, and the icon: nothing XrmToolBox ships (SDK, Newtonsoft.Json) and none
+# XtbPrivateDlls and XtbPrivateFiles under Plugins\XrmRun\ (every file under skills\xrmrun\ among them), and the icon: nothing XrmToolBox ships (SDK, Newtonsoft.Json) and none
 # of System.Memory, System.Buffers, System.Runtime.CompilerServices.Unsafe, System.Threading.Tasks.Extensions, System.Numerics.Vectors.
 # -NoBuild packs what the last Release build left (the CI workflow builds first). Exit 0 = package written and checked.
 param(
@@ -52,6 +52,10 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $package)) { Fail 'dotnet pack faile
 $expected = @('images/icon.png', 'lib/net48/Plugins/XrmRun.dll')
 $expected += $props.XtbPrivateDlls.Split(';') | Where-Object { $_ } | ForEach-Object { "lib/net48/Plugins/XrmRun/$_" }
 $expected += $props.XtbPrivateFiles.Split(';') | Where-Object { $_ } | ForEach-Object { 'lib/net48/Plugins/XrmRun/' + $_.Replace('\', '/') }
+# The agent skill ships whole: a file added under skills\xrmrun\ without its XtbPrivateFiles entry would be left out silently.
+$skill = Join-Path $repo 'skills\xrmrun'
+$unlisted = @(Get-ChildItem $skill -Recurse -File | ForEach-Object { 'lib/net48/Plugins/XrmRun/cli/skills/xrmrun/' + [IO.Path]::GetRelativePath($skill, $_.FullName).Replace('\', '/') } | Where-Object { $expected -notcontains $_ })
+if ($unlisted) { Fail "skills\xrmrun\ files missing from XtbPrivateFiles (and the nuspec): $($unlisted -join ', ')" }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($package)
 try {

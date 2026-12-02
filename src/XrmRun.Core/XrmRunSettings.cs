@@ -7,7 +7,8 @@ namespace XrmRun.Core
 {
     /// <summary>
     /// The user's XrmRun settings (spec 11), changed in the Settings window: the repo folder, the CSV separator, the editor, the
-    /// TargetEnv of a new script and the message overrides, global to the user. XrmToolBox's SettingsManager saves them as XML outside
+    /// TargetEnv of a new script and the message overrides, global to the user; also the session's files and the panes' sizes,
+    /// which the tool window keeps. XrmToolBox's SettingsManager saves them as XML outside
     /// the repo, so plain public properties only, no dictionaries; a file saved before a property existed still loads with its default.
     /// </summary>
     public sealed class XrmRunSettings
@@ -49,6 +50,12 @@ namespace XrmRun.Core
 
         /// <summary>The file of the tab shown then; null when it was a buffer never saved.</summary>
         public string ShownScript { get; set; }
+
+        /// <summary>Records the debug traces (spec 10.10): slow clicks and UI thread stalls, in a file per session. Off by default.</summary>
+        public bool DebugTraces { get; set; }
+
+        /// <summary>The size and fold state of the Explorer, the side pane and the log (spec 10.1), one for every script tab.</summary>
+        public PaneLayout Panes { get; set; } = new PaneLayout();
 
         /// <summary>The saved font size, or the default when a hand-edited file holds one out of range.</summary>
         public int EditorFontSizeInUse => EditorFontSize >= MinFontSize && EditorFontSize <= MaxFontSize ? EditorFontSize : DefaultFontSize;

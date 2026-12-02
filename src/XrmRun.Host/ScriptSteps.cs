@@ -144,12 +144,13 @@ namespace XrmRun.Host
                 .Any(m => m.AttributeLists.SelectMany(l => l.Attributes).Any(a => LastName(a.Name) == "Cleanup" || LastName(a.Name) == nameof(CleanupAttribute))) ?? false;
 
         // The first public class of the source that names IScript, read from its syntax only.
-        static ClassDeclarationSyntax ReadScriptClass(string source)
-        {
-            var root = CSharpSyntaxTree.ParseText(source ?? string.Empty, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
-            return root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+        static ClassDeclarationSyntax ReadScriptClass(string source) =>
+            ReadScriptClass(CSharpSyntaxTree.ParseText(source ?? string.Empty, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot());
+
+        /// <summary>The first public class under <paramref name="root"/> that names IScript, read from its syntax only; null when none does.</summary>
+        internal static ClassDeclarationSyntax ReadScriptClass(SyntaxNode root) =>
+            root.DescendantNodes().OfType<ClassDeclarationSyntax>()
                 .FirstOrDefault(c => c.Modifiers.Any(m => m.IsKind(SyntaxKind.PublicKeyword)) && c.BaseList != null && c.BaseList.Types.Any(t => LastName(t.Type) == "IScript"));
-        }
 
         static string LastName(NameSyntax name) =>
             name is QualifiedNameSyntax qualified ? qualified.Right.Identifier.Text : (name as SimpleNameSyntax)?.Identifier.Text;

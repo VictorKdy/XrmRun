@@ -1,0 +1,12 @@
+<Project>
+  <!--
+    One C# version for every project of the repo (src, tests, spike), set here so no project follows its SDK. With LangVersion
+    latest, each new SDK brings a new language version that can bind existing code differently: under SDK 11 (C# 14),
+    string[].Reverse() bound to the span Reverse() and a test project stopped compiling. 12 is the newest version the floor SDK
+    (8, global.json) knows. Raise it only together with the floor. The scripts XrmRun compiles take their language version from
+    XrmRun's own Roslyn (ScriptCompiler), not from here.
+  -->
+  <PropertyGroup>
+    <LangVersion>12</LangVersion>
+  </PropertyGroup>
+</Project>

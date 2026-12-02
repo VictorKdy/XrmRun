@@ -1,12 +1,13 @@
+// @include helpers/OutboxFinders.cs
 using System;
 using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Query;
 using XrmRun;
 
 // End-to-end test: writing a new_outbox record fires a flow that creates the SharePoint folder, then a child outbox record
 // (new_parentoutboxid) holding the flow's response. The test writes the outbox, waits for the child, saves its response, and
 // cleans up after itself. With DryRun = true nothing is created, so no flow runs and step 2 has nothing to wait for: set DryRun
-// to false to run the test for real, on Dev.
+// to false to run the test for real, on Dev. The query that finds the child lives in helpers/OutboxFinders.cs, which the first
+// line pulls in (its path is relative to the scripts folder).
 public class OutboxSharePointTest : IScript
 {
     const string ScriptName = "OutboxSharePointTest"; // @host
@@ -42,7 +43,7 @@ public class OutboxSharePointTest : IScript
             return;
         }
         var outboxId = (Guid)ctx.State["outboxId"];
-        var child = ctx.PollUntil(() => FindChild(ctx, outboxId), TimeoutSec, 5);
+        var child = ctx.PollUntil(() => OutboxFinders.FindChild(ctx.Service, outboxId), TimeoutSec, 5);
         if (child == null) ctx.Fail("No child outbox after " + TimeoutSec + " s");
         ctx.State["childId"] = child.Id;
         ctx.State["folderId"] = child.GetAttributeValue<string>("new_folderid");
@@ -61,13 +62,5 @@ public class OutboxSharePointTest : IScript
         // The child is gone: a later cleanup must not try to delete it again.
         ctx.State.Remove("childId");
         ctx.State.Remove("folderId");
-    }
-
-    static Entity FindChild(Ctx ctx, Guid outboxId)
-    {
-        var query = new QueryExpression("new_outbox") { ColumnSet = new ColumnSet("new_folderid", "new_response"), TopCount = 1 };
-        query.Criteria.AddCondition("new_parentoutboxid", ConditionOperator.Equal, outboxId);
-        var found = ctx.Service.RetrieveMultiple(query).Entities;
-        return found.Count == 0 ? null : found[0];
     }
 }

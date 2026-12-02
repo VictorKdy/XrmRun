@@ -30,18 +30,16 @@ namespace XrmRun.Host
             };
         }
 
-        /// <summary>The compiled script, or null and the compile errors (line and column start at 1).</summary>
-        public static CompiledScript Compile(string source, out IReadOnlyList<CompileDiagnostic> errors) => Build(source, out errors)?.Load();
-
         /// <summary>
-        /// Compiles the source and checks its step rules without loading it, so none of its code can run (spec 6.1): the build, or
-        /// null and the compile errors (line and column start at 1).
+        /// Compiles the source with its included files (spec 4.2) in one compilation and checks its step rules without loading it,
+        /// so none of its code can run (spec 6.1): the build, or null and the compile errors (line and column start at 1; an error
+        /// in an included file names it).
         /// </summary>
-        public static ScriptBuild Build(string source, out IReadOnlyList<CompileDiagnostic> errors)
+        public static ScriptBuild Build(string source, IReadOnlyList<IncludedSource> includes, out IReadOnlyList<CompileDiagnostic> errors)
         {
             var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest));
             var compilation = CSharpCompilation.Create(
-                AssemblyPrefix + Guid.NewGuid().ToString("N"), new[] { tree }, References(),
+                AssemblyPrefix + Guid.NewGuid().ToString("N"), new[] { tree }.Concat(includes.Select(i => i.Tree)), References(),
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using (var stream = new MemoryStream())
             {
@@ -52,8 +50,9 @@ namespace XrmRun.Host
                         .Where(d => d.Severity == DiagnosticSeverity.Error)
                         .Select(d =>
                         {
-                            var position = d.Location.GetLineSpan().StartLinePosition;
-                            return new CompileDiagnostic(d.Id, position.Line + 1, position.Character + 1, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+                            var span = d.Location.GetLineSpan();
+                            var position = span.StartLinePosition;
+                            return new CompileDiagnostic(d.Id, position.Line + 1, position.Character + 1, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture), span.Path);
                         })
                         .ToList();
                     return null;
@@ -122,6 +121,12 @@ namespace XrmRun.Host
                     typeof(System.Xml.XmlDocument).Assembly,
                     typeof(System.Xml.Linq.XDocument).Assembly,
                     typeof(System.Runtime.Serialization.DataContractAttribute).Assembly,
+                    // What the scripts csproj template gives scripts too (spec 4.1), so a script that builds there compiles here:
+                    // FaultException<OrganizationServiceFault>, the .NET Framework assemblies the SDK adds by default.
+                    typeof(System.ServiceModel.FaultException).Assembly,
+                    Assembly.Load("System.Numerics, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089"),
+                    Assembly.Load("System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a"),
+                    Assembly.Load("System.IO.Compression.FileSystem, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089"),
                     typeof(XrmRun.IScript).Assembly,
                     typeof(Microsoft.Xrm.Sdk.IOrganizationService).Assembly,
                     typeof(Microsoft.Crm.Sdk.Messages.WhoAmIRequest).Assembly,

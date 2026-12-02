@@ -68,6 +68,32 @@ namespace XrmRun.Core.Tests
             Assert.Equal(StepStatus.Failed, shown.Status);
         }
 
+        static readonly CheckResult[] TwoChecks = { new CheckResult("a child outbox appears", true), new CheckResult("the child targets Outlook", false) };
+
+        [Fact]
+        public void The_checks_of_the_last_run_stay_while_the_buffer_keeps_the_step_and_go_when_it_runs_again()
+        {
+            var lastRun = new[] { new StepResult(1, "Arrange", StepStatus.Success), new StepResult(2, "Act", StepStatus.Failed, TwoChecks) };
+
+            var shown = StepListing.AfterBufferRead(lastRun, Steps("1 Arrange Pending", "2 Act Pending"));
+            Assert.Equal(TwoChecks, shown[1].Checks);
+            Assert.Empty(StepListing.AfterBufferRead(lastRun, Steps("1 Arrange Pending", "2 Write Pending"))[1].Checks);
+            Assert.Empty(StepListing.AtRunStart(lastRun, null)[1].Checks);
+            Assert.Equal(TwoChecks, StepListing.AtRunStart(lastRun, 1)[1].Checks);
+            Assert.Equal(TwoChecks, StepListing.AfterRunUpdate(lastRun, Steps("1 Arrange Success", "2 Act Skipped"), 1)[1].Checks);
+        }
+
+        [Fact]
+        public void The_cleanup_keeps_its_checks_while_the_buffer_keeps_it_and_drops_them_when_it_runs_again()
+        {
+            var lastRun = new CleanupResult(CleanupMode.Always, StepStatus.Failed, checks: TwoChecks);
+
+            Assert.Equal(TwoChecks, StepListing.CleanupAfterBufferRead(lastRun, new CleanupResult(CleanupMode.OnSuccess, StepStatus.Pending)).Checks);
+            Assert.Equal(TwoChecks, lastRun.With(StepStatus.Success).Checks);
+            Assert.Empty(lastRun.Reset().Checks);
+            Assert.Equal(StepStatus.Pending, lastRun.Reset().Status);
+        }
+
         [Fact]
         public void A_buffer_that_gains_or_loses_its_cleanup_shows_it_Pending_or_not_at_all()
         {

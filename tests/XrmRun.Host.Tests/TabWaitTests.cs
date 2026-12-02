@@ -21,7 +21,7 @@ namespace XrmRun.Host.Tests
             }
         }
 
-        const int Deadline = TestTiming.Deadline;
+        static readonly int Deadline = TestTiming.Deadline;
 
         [Fact]
         public void A_busy_tab_makes_the_run_wait_with_one_line_until_it_is_freed()

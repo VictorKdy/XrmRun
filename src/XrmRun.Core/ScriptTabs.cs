@@ -100,6 +100,20 @@ namespace XrmRun.Core
         }
 
         /// <summary>
+        /// Spec 10.4: why tab <paramref name="index"/> can't Save As to <paramref name="path"/> because another tab on its connection
+        /// shows that file (the file would be open twice there); null when no other tab does.
+        /// </summary>
+        public static string RefuseSaveAs(IReadOnlyList<TabEntry> tabs, int index, string path)
+        {
+            for (var i = 0; i < tabs.Count; i++)
+            {
+                if (i != index && tabs[i].Connection == tabs[index].Connection && SamePath(tabs[i].Path, path))
+                    return Path.GetFileName(path) + " is open in another tab. Close that tab first, or pick another name.";
+            }
+            return null;
+        }
+
+        /// <summary>
         /// The Open button (spec 10.4): the tab showing the file, the shown tab's connection first, else a tab on another connection
         /// (the file is not opened twice); else the untouched starter tab; else a new tab. The tab is brought to the front.
         /// </summary>

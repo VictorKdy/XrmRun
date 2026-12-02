@@ -3,7 +3,6 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>XrmRun.Spike</AssemblyName>
     <RootNamespace>XrmRun.Spike</RootNamespace>
-    <LangVersion>latest</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <DebugType>portable</DebugType>

@@ -7,11 +7,12 @@ using Microsoft.Xrm.Sdk;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using XrmRun.Core;
+using XrmRun.Host.Consts;
 
 namespace XrmRun.Host
 {
     /// <summary>
-    /// Writes one run's folder (spec 9): <c>&lt;run root&gt;/&lt;ScriptName&gt;/&lt;runId&gt;/</c> with script.cs, params.json,
+    /// Writes one run's folder (spec 9): <c>&lt;run root&gt;/&lt;ScriptName&gt;/&lt;runId&gt;/</c> with script.cs, included/ (the included files), params.json,
     /// log.txt (written line by line as the run goes), writes.json and tracked.json (entry by entry), and run.json, plus
     /// <c>&lt;ScriptName&gt;/latest.json</c>. The run root is <see cref="RepoPaths.RunRoot"/>.
     /// </summary>
@@ -24,16 +25,18 @@ namespace XrmRun.Host
         readonly string _runRoot;
         readonly string _scriptPath;
         readonly string _scriptFolder;
+        readonly string _scenario;
         readonly StreamWriter _log;
         readonly LiveJsonArray _writes;
         readonly LiveJsonArray _tracked;
 
-        RunFolder(string repoRoot, string runRoot, string scriptPath, string scriptName, string runId, string path, DateTime startedUtc)
+        RunFolder(string repoRoot, string runRoot, string scriptPath, string scriptName, string scenario, string runId, string path, DateTime startedUtc)
         {
             _repoRoot = repoRoot;
             _runRoot = runRoot;
             _scriptPath = scriptPath;
             ScriptName = scriptName;
+            _scenario = scenario;
             RunId = runId;
             FullPath = path;
             StartedUtc = startedUtc;
@@ -62,7 +65,11 @@ namespace XrmRun.Host
         /// <summary>Creates the run folder and writes the source that runs and the resolved parameters.</summary>
         /// <param name="runRoot">The run root, a full path (<see cref="RepoPaths.RunRoot"/>).</param>
         /// <param name="scriptName">Already safe as a folder name.</param>
-        public static RunFolder Create(string repoRoot, string runRoot, string scriptPath, string scriptName, string source, object parameters)
+        /// <param name="scenario">
+        /// The scenario's name as it goes into file names (spec 4.6, 9), safe as a folder name: the folder is
+        /// <c>&lt;runId&gt;-&lt;scenario&gt;</c> and the state <c>state.&lt;scenario&gt;.json</c>. Null for the file's own values.
+        /// </param>
+        public static RunFolder Create(string repoRoot, string runRoot, string scriptPath, string scriptName, string scenario, string source, object parameters)
         {
             var scriptFolder = ScriptFolder(runRoot, scriptName);
             Directory.CreateDirectory(scriptFolder);
@@ -70,23 +77,47 @@ namespace XrmRun.Host
             {
                 var startedUtc = DateTime.UtcNow;
                 var runId = startedUtc.ToString("yyyyMMdd-HHmmss") + "-" + RandomHex();
-                var path = Path.Combine(scriptFolder, runId);
+                var path = Path.Combine(scriptFolder, scenario == null ? runId : runId + "-" + scenario);
                 if (Directory.Exists(path)) continue;
                 Directory.CreateDirectory(path);
                 File.WriteAllText(Path.Combine(path, "script.cs"), source, Utf8);
                 File.WriteAllText(Path.Combine(path, "params.json"), JsonConvert.SerializeObject(parameters, Formatting.Indented), Utf8);
-                return new RunFolder(repoRoot, runRoot, scriptPath, scriptName, runId, path, startedUtc);
+                return new RunFolder(repoRoot, runRoot, scriptPath, scriptName, scenario, runId, path, startedUtc);
             }
         }
 
         /// <summary><c>&lt;run root&gt;/&lt;ScriptName&gt;</c>: the script's run folders, latest.json and state.json.</summary>
         static string ScriptFolder(string runRoot, string scriptName) => Path.Combine(runRoot, scriptName);
 
-        /// <summary>The script's state.json (spec 6.3, 9), shared by all its runs.</summary>
+        /// <summary>
+        /// The script's state file (spec 6.3, 9), shared by all its runs on the same alias and scenario: <c>state@&lt;alias&gt;.json</c>
+        /// for the file's own values, <c>state.&lt;scenario&gt;@&lt;alias&gt;.json</c> for a scenario. The alias is sanitised like ScriptName
+        /// and lowercased (alias case doesn't split state, as it doesn't split the bridge lock). The <c>@</c> appears once, so no two
+        /// aliases or scenarios share a file, even when one has a dot, and no file of the older layout (no alias) is ever taken for one.
+        /// </summary>
         /// <param name="runRoot">The run root, a full path (<see cref="RepoPaths.RunRoot"/>).</param>
-        public static string StatePath(string runRoot, string scriptName) => Path.Combine(ScriptFolder(runRoot, scriptName), "state.json");
+        /// <param name="alias">The run's alias (the connection's).</param>
+        /// <param name="scenario">The scenario's name as it goes into file names; null for the file's own values.</param>
+        public static string StatePath(string runRoot, string scriptName, string alias, string scenario = null) =>
+            Path.Combine(ScriptFolder(runRoot, scriptName), "state" + (scenario == null ? "" : "." + scenario.Replace("@", "")) + "@" + AliasFileName(alias) + ".json");
 
-        public string StateFilePath => StatePath(_runRoot, ScriptName);
+        /// <summary>
+        /// The state file written before state was kept per alias: <c>state.json</c>, <c>state.&lt;scenario&gt;.json</c>. No run reads it
+        /// (it may hold another environment's ids); a run that finds it says where it is, and Reset state deletes it.
+        /// </summary>
+        public static string StatePathWithoutAlias(string runRoot, string scriptName, string scenario = null) =>
+            Path.Combine(ScriptFolder(runRoot, scriptName), scenario == null ? "state.json" : "state." + scenario + ".json");
+
+        // The alias as it goes into a state file's name: sanitised like ScriptName, no "@" or space, lowercased.
+        static string AliasFileName(string alias)
+        {
+            var name = new string(HostConsts.Sanitise((alias ?? string.Empty).Trim()).Where(c => c != '@' && !char.IsWhiteSpace(c)).ToArray()).ToLowerInvariant();
+            return name.Length == 0 ? "_" : name;
+        }
+
+        public string StateFilePath(string alias) => StatePath(_runRoot, ScriptName, alias, _scenario);
+
+        public string StateFilePathWithoutAlias => StatePathWithoutAlias(_runRoot, ScriptName, _scenario);
 
         public void AppendLog(string line) => _log.WriteLine(line);
 
@@ -153,6 +184,7 @@ namespace XrmRun.Host
                 connection,
                 tag = tag.ToString(),
                 mode = mode.ToString(),
+                scenario = result.Scenario,
                 status = result.Status.ToString(),
                 reason = result.Reason,
                 startedUtc = StartedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"),
@@ -161,6 +193,7 @@ namespace XrmRun.Host
                 steps = result.Steps.Select(s => new { n = s.Number, title = s.Title, status = s.Status.ToString() }),
                 lastCheckpoint = result.LastCheckpoint,
                 cleanup = result.Cleanup == null ? null : CleanupJson(result.Cleanup),
+                checks = ChecksJson(result),
                 writes = new { real = result.RealWrites, simulated = result.SimulatedWrites },
                 externalSends = new
                 {
@@ -181,7 +214,8 @@ namespace XrmRun.Host
                     request = result.Blocked.Request
                 },
                 errors = result.Errors.Select(ErrorJson),
-                compileErrors = result.CompileErrors.Select(e => new { code = e.Code, line = e.Line, column = e.Column, message = e.Message }),
+                compileErrors = result.CompileErrors.Select(CompileErrorJson),
+                includes = result.Includes.Select(IncludeJson),
                 files = result.Files.Select(f => new { path = f.Path, separator = f.Separator?.ToString() }),
                 runFolder = RepoPath(FullPath)
             }, Formatting.Indented);
@@ -196,6 +230,41 @@ namespace XrmRun.Host
             var json = new Dictionary<string, object> { { "mode", cleanup.Mode.ToString() }, { "status", cleanup.Status.ToString() } };
             if (cleanup.BesideSurvivingScript) json.Add("besideSurvivingScript", true);
             return json;
+        }
+
+        // Spec 8.4: every ctx.Expect check in run order, {step, message, ok}; a check of the [Cleanup] method has step null and
+        // "cleanup": true, as its errors do.
+        static IEnumerable<Dictionary<string, object>> ChecksJson(RunResult result)
+        {
+            Dictionary<string, object> Json(int? step, CheckResult check, bool cleanup)
+            {
+                var json = new Dictionary<string, object> { { "step", step }, { "message", check.Message }, { "ok", check.Ok } };
+                if (cleanup) json.Add("cleanup", true);
+                return json;
+            }
+            var steps = result.Steps.SelectMany(s => s.Checks.Select(c => Json(s.Number, c, false)));
+            var cleanupChecks = result.Cleanup?.Checks.Select(c => Json(null, c, true)) ?? Enumerable.Empty<Dictionary<string, object>>();
+            return steps.Concat(cleanupChecks).ToList();
+        }
+
+        /// <summary>{code, line, column, message}; an error in an included file also has "file" (spec 4.2), as its @include line names it.</summary>
+        internal static Dictionary<string, object> CompileErrorJson(CompileDiagnostic error)
+        {
+            var json = new Dictionary<string, object> { { "code", error.Code }, { "line", error.Line }, { "column", error.Column }, { "message", error.Message } };
+            if (error.File != null) json.Add("file", error.File);
+            return json;
+        }
+
+        /// <summary>{path, sha256} of one included file (spec 4.2, 8.4).</summary>
+        internal static Dictionary<string, object> IncludeJson(IncludedFile file) =>
+            new Dictionary<string, object> { { "path", file.Path }, { "sha256", file.Sha256 } };
+
+        /// <summary>Copies an included file's bytes, as compiled, to <c>included/&lt;path&gt;</c> in the run folder (spec 9).</summary>
+        public void CopyIncluded(IncludedSource file)
+        {
+            var copy = Path.Combine(FullPath, "included", file.Path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy));
+            File.WriteAllBytes(copy, file.Bytes);
         }
 
         // {message, step, type, exception}; an error of the [Cleanup] method also has "cleanup": true (its step is null).

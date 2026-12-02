@@ -20,6 +20,15 @@ namespace XrmRun.Core.Tests
             Assert.Equal(@"C:\Users\Contoso Admin\repo\.xrmrun\runs\Hello\20261130-105210-a3f9", RunHeader.FolderOf(header));
         }
 
+        [Fact]
+        public void Names_the_scenario_before_the_folder_it_still_reads_back()
+        {
+            var header = RunHeader.Format("20261130-105210-a3f9", @"C:\Repo\.xrmrun\runs\Hello\20261130-105210-a3f9-Slowflow", "Slow flow");
+
+            Assert.Equal(@"Run 20261130-105210-a3f9 · scenario Slow flow → C:\Repo\.xrmrun\runs\Hello\20261130-105210-a3f9-Slowflow", header);
+            Assert.Equal(@"C:\Repo\.xrmrun\runs\Hello\20261130-105210-a3f9-Slowflow", RunHeader.FolderOf(header));
+        }
+
         [Theory]
         [InlineData("Hello Contoso")]
         [InlineData("Run 3 done")]

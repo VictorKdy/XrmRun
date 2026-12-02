@@ -40,7 +40,7 @@ namespace XrmRun.Plugin
             var outbox = Path.Combine(scripts, "OutboxSharePointTest.cs");
             File.WriteAllText(outbox, File.ReadAllText(outbox).Replace("const bool DryRun = true; ", "const bool DryRun = false;"));
             control.RepoRoot = null; // the Explorer lets go of the folder it watched
-            control.Settings.ScriptsRoot = string.Empty;
+            control.Settings.ScriptsRoot = "scripts"; // the Outbox sample's @include path is relative to it
             control.RepoRoot = repo;
             AddSampleAccounts(control.FakeService);
             var window = ShowForPictures(control);

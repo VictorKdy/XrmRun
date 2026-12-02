@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <LangVersion>latest</LangVersion>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
@@ -18,5 +17,6 @@
     <None Include="..\..\docs\AGENT.md" Link="Data\AGENT.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- The xrmrun agent skill quotes the snippet's commands: AgentSetupTests checks they match. -->
     <None Include="..\..\skills\xrmrun\SKILL.md" Link="Data\xrmrun-skill.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\skills\xrmrun\references\*.md" Link="Data\xrmrun-skill-references\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

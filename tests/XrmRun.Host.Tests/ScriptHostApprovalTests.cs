@@ -111,7 +111,7 @@ namespace XrmRun.Host.Tests
             };
             also?.Invoke(request);
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             return run.Result;
         }
 
@@ -217,7 +217,8 @@ namespace XrmRun.Host.Tests
 
             Assert.Equal(RunStatus.Cancelled, result.Status);
             Assert.Equal("The agent's client closed the connection.", result.Reason);
-            Assert.True(result.ElapsedMs < 10000, "The run waited " + result.ElapsedMs + " ms.");
+            // Far under the approval timeout it would otherwise wait (ApprovalRequest.DefaultTimeout); the time covers the compile too.
+            Assert.True(result.ElapsedMs < TestTiming.Scale(30000) && result.ElapsedMs < ApprovalRequest.DefaultTimeout.TotalMilliseconds / 2, "The run waited " + result.ElapsedMs + " ms.");
             Assert.Equal(0, Sent(service, "Delete"));
             Assert.True(withdrawn.IsSet);
         }

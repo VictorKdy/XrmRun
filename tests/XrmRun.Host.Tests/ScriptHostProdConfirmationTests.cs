@@ -41,7 +41,7 @@ namespace XrmRun.Host.Tests
             };
             if (!noDialog) request.ConfirmProd = confirmation => { _asked.Add(confirmation); return answer; };
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             Assert.Empty(run.Result.CompileErrors);
             return run.Result;
         }

@@ -10,9 +10,9 @@ namespace XrmRun.Plugin
     [Export(typeof(IXrmToolBoxPlugin)),
      ExportMetadata("Name", "XrmRun"),
      ExportMetadata("Description", "Compile and run C# scripts against a Dataverse environment."),
-     ExportMetadata("SmallImageBase64", null),
-     ExportMetadata("BigImageBase64", null),
-     ExportMetadata("BackgroundColor", "MediumBlue"),
+     ExportMetadata("SmallImageBase64", ToolIcon.SmallPngBase64),
+     ExportMetadata("BigImageBase64", ToolIcon.BigPngBase64),
+     ExportMetadata("BackgroundColor", ToolIcon.Blue),
      ExportMetadata("PrimaryFontColor", "White"),
      ExportMetadata("SecondaryFontColor", "LightGray")]
     public class XrmRunPlugin : PluginBase, INoConnectionRequired

@@ -102,6 +102,7 @@ public class Hello : IScript
                 else if (Scenario == "bridge") Extra["bridge"] = await BridgeScenario(control);
                 else if (Scenario == "bridge-second") Extra["bridge"] = await SecondBridgeScenario(control);
                 else if (Scenario == "screenshots") Extra["screenshots"] = await ScreenshotScenario(control);
+                else if (Scenario == "uiclicks") Extra["uiclicks"] = await UiClicksScenario(control);
                 else if (Scenario == "round2") { await OpenOthers(control); CompileBoth(); }
                 else { CompileBoth(); await OpenOthers(control); }
             }
@@ -305,7 +306,11 @@ public class Hello : IScript
                     dialog.Choose("SendFax", Category.Read);
                     rows = Rows(dialog);
                     general = dialog.SeparatorText + ", " + dialog.FontSizeBox.Value + ", " + dialog.TabWidthBox.Value + ", " + dialog.TargetEnvBox.Text;
+                    // Spec 10.10: Debug traces ticked: they start now, and come back after the restart.
+                    dialog.TracesBox.Checked = true;
                 });
+                Check("Debug traces ticked: saved, a trace started", control.Settings.DebugTraces && DebugTraces.On && File.Exists(DebugTraces.FilePath ?? ""),
+                    "saved " + control.Settings.DebugTraces + ", on " + DebugTraces.On + ", file [" + DebugTraces.FilePath + "]");
                 Check("Settings window edits in force", rows == expectedRows && general == "Tab, 12, 2, " + NewScriptTarget && addError == null, general + " / " + rows + (addError == null ? "" : " / Add: " + addError));
                 Check("loosening asked, No keeps the message", string.Join(" | ", questions) ==
                     "contoso_NewMessage goes from Unknown message to Read. Runs then send it wherever Read is allowed, in DryRun too. Go on? | "
@@ -314,17 +319,45 @@ public class Hello : IScript
                 Check("scripts folder: outside the repo refused, inside saved relative, the Explorer shows it",
                     outside == "Pick a folder inside the repo folder (" + repo + ")." && inside == null && shown == "scripts" && control.Settings.ScriptsRoot == "scripts" && control.Explorer.Folder == scripts,
                     "outside [" + outside + "], inside [" + inside + "], shown [" + shown + "], saved [" + control.Settings.ScriptsRoot + "], Explorer [" + control.Explorer.Folder + "]");
+                // Spec 10.1: the panes' layout, kept for the next start: the Explorer wider than any window (saved on a larger screen),
+                // the side pane folded, the log 200 px.
+                control.Panes.ExplorerWidth = 9000;
+                control.OnSplitter(ResizablePane.SidePane, SplitterAction.Toggle, 0);
+                control.Panes.LogHeight = 200;
+                control.SavePanes();
                 if (BreakMode == "settings") XrmToolBox.Extensibility.SettingsManager.Instance.Save(typeof(XrmRunPlugin), new XrmRunSettings { RepoRoot = control.Settings.RepoRoot });
             }
             else
             {
+                // The panes' layout back after the restart, the window restored (without focus) so it has its real size: the Explorer
+                // shown as wide as the window lets it, the editor keeping its minimum; then the defaults again.
+                ShowForPictures(control);
+                await Settle(control);
+                var panes = control.Panes;
+                var scale = control.DeviceDpi / 96.0;
+                var tab = control.Active;
+                var layoutBack = "Explorer " + panes.ExplorerWidth + " " + panes.ExplorerFolded + ", side " + panes.SidePaneFolded + ", log " + panes.LogHeight + " " + panes.LogFolded
+                    + "; shown side " + tab.PanesShown.Side + " " + tab.SideSplitter.Chevron + ", log " + tab.PanesShown.Log;
+                var explorerFitted = control.ExplorerShown > 0 && control.ExplorerShown < control.ClientSize.Width && Math.Abs(tab.Pane.Width - PaneLayout.EditorMinWidth * scale) <= 2;
+                Check("panes back after the restart, a width larger than the window shown smaller",
+                    layoutBack == "Explorer 9000 False, side True, log 200 False; shown side 0 ◀, log " + (int)Math.Round(200 * scale) && explorerFitted,
+                    layoutBack + "; Explorer shown " + control.ExplorerShown + " in " + control.ClientSize.Width + ", editor " + tab.Pane.Width);
+                foreach (var pane in AllPanes) control.OnSplitter(pane, SplitterAction.Reset, 0);
+
                 Check("editor font and tab width back after the restart", Editor() == "font 16, tab 2", Editor());
                 var starter = control.Pane.Editor.Text;
                 Check("new script aimed at the TargetEnv of the settings", starter.Contains("const string TargetEnv = \"" + NewScriptTarget + "\";"), starter.Split('\n').FirstOrDefault(l => l.Contains("TargetEnv")));
                 var explorerAfterRestart = control.Explorer.Folder;
                 string rows = null, general = null, shownAfterRestart = null, reset = null;
+                // Spec 10.10: the setting started the traces with this start: a file with its header.
+                var traceFile = DebugTraces.FilePath;
+                string traceHead = null;
+                try { using (var reader = new StreamReader(new FileStream(traceFile ?? "", FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) traceHead = reader.ReadLine(); }
+                catch (Exception failed) when (failed is IOException || failed is ArgumentException || failed is UnauthorizedAccessException) { }
+                var tracesTicked = false;
                 await WithSettings(control, dialog =>
                 {
+                    tracesTicked = dialog.TracesBox.Checked;
                     shownAfterRestart = dialog.ScriptsRootShown;
                     reset = dialog.ChooseScriptsRoot(repo);
                     rows = Rows(dialog);
@@ -337,7 +370,11 @@ public class Hello : IScript
                     dialog.TargetEnvBox.Text = "dev";
                     dialog.ClickReset("Create");
                     dialog.ClickReset("contoso_NewMessage");
+                    dialog.TracesBox.Checked = false;
                 });
+                Check("Debug traces back after the restart, a trace with its header; unticked, they stop",
+                    tracesTicked && traceHead != null && traceHead.StartsWith("XrmRun debug traces · started ", StringComparison.Ordinal) && !DebugTraces.On && !control.Settings.DebugTraces,
+                    "ticked " + tracesTicked + ", first line [" + traceHead + "], on after untick " + DebugTraces.On);
                 Check("settings back after the restart", rows == expectedRows && general == "Tab, 12, 2, " + NewScriptTarget, general + " / " + rows);
                 Check("scripts folder back after the restart, then the repo folder again", explorerAfterRestart == scripts && shownAfterRestart == "scripts" && reset == null
                     && control.Settings.ScriptsRoot == "" && control.Explorer.Folder == repo,
@@ -362,30 +399,7 @@ public class Hello : IScript
             Directory.CreateDirectory(repo);
             control.Settings.ScriptsRoot = string.Empty; // the default: the Explorer shows the repo folder
             control.RepoRoot = repo;
-
-            // The UI thread gap with nothing of ours running. Stack samples (2026-11-30) showed XrmToolBox's own start-up work
-            // on the UI thread here, 0.5-0.8 s: ToolLibrary.LoadTools, NewForm.PrepareCategories, PluginsForm2.DisplayPlugins.
-            // That work can start after a quiet second, so a one-second quiet window was not enough (2 of 4 runs flaky). Wait until
-            // the UI thread has been quiet for 1.5 s after the start-up gap was seen, or for 6 s in a row if it never shows, at most 20 s.
-            var watched = Stopwatch.StartNew();
-            long worstIdleGap = 0, lastBusyAtMs = 0;
-            var sawStartupGap = false;
-            var idleStalls = new List<Dictionary<string, object>>();
-            while (watched.ElapsedMilliseconds < IdleWaitLimitMs)
-            {
-                var idle = new UiGap();
-                await idle.Watch(Task.Delay(250));
-                idleStalls.AddRange(idle.Stalls.Where(s => (long)s["gapMs"] >= StartupGapMs));
-                worstIdleGap = Math.Max(worstIdleGap, idle.MaxGapMs);
-                if (idle.MaxGapMs >= IdleBusyGapMs) lastBusyAtMs = watched.ElapsedMilliseconds;
-                if (idle.MaxGapMs >= StartupGapMs) sawStartupGap = true;
-                if (watched.ElapsedMilliseconds - lastBusyAtMs >= (sawStartupGap ? QuietAfterStartupMs : QuietWithoutStartupMs)) break;
-            }
-            Extra["runIdle"] = new Dictionary<string, object>
-            {
-                { "watchedMs", watched.ElapsedMilliseconds }, { "uiMaxGapMs", worstIdleGap }, { "sawStartupGap", sawStartupGap }, { "lastBusyAtMs", lastBusyAtMs },
-                { "stalls", idleStalls } // XrmToolBox's start-up work: its samples should show no XrmRun frame
-            };
+            Extra["runIdle"] = await WaitForQuietUi();
 
             var successSource = Sample;
             var exceptionSource = "using System;\nusing XrmRun;\npublic class Boom : IScript\n{\n" + TargetDev + "    public void Run(Ctx ctx)\n    {\n        ctx.Log(\"before\");\n        throw new InvalidOperationException(\"Contoso account not found\");\n    }\n}";
@@ -454,6 +468,7 @@ public class Hello : IScript
 
             // Layer A (spec 7.3): with Data write denied for manual runs, a Create is Blocked before it is sent; the log shows the
             // spec 7.3 message and run.json blocked the same rule.
+            ToolLogoCase(control, cases);
             await LayerACase(control, cases);
             await MessageOverrideCase(control, cases);
             await PolicyCase(control, cases);
@@ -477,6 +492,11 @@ public class Hello : IScript
             await OutputsCase(control, cases, repo);
             await CancelCases(control, cases);
             await CleanupCase(control, cases);
+            await ChecksCase(control, cases);
+            await IncludeCases(control, cases, repo);
+            await LogOrderCase(control, cases);
+            await ScenariosCase(control, cases, repo);
+            await FirstShowCase(control, cases, repo);
 
             // Open path (the Open dialog itself is the user's check): file -> editor -> run.
             var file = Path.Combine(repo, "scripts", "RunOpen.cs");
@@ -497,8 +517,100 @@ public class Hello : IScript
             await MultiConnectionCase(control, cases, repo);
             await ExplorerCase(control, cases, repo);
             await HistoryCase(control, cases, repo);
+            await PerAliasCase(control, cases, repo);
             await LateStepsCase(control, cases);
+            await PanesCase(control, cases, repo);
+            DebugTracesOffCase(cases);
             return cases;
+        }
+
+        // Spec 10.5, 10.10: a new tab builds its Policy and APIs panes the first time their tab is shown. Before that, a policy change
+        // (UAT confirmed, Unknown allowed for manual runs) and a run's lock reach no pane. The Policy tab shown first while the tab runs
+        // shows that policy, locked; once the run ends it can be changed; the APIs tab shown first lists the connection's APIs, which
+        // can be overridden. The fake's Dev policy is put back after and the tab closed.
+        // firstshow: the panes are built showing no connection (the case FAILS).
+        static async Task FirstShowCase(XrmRunControl control, List<Dictionary<string, object>> cases, string repo)
+        {
+            var check = new Dictionary<string, object> { { "label", "Policy and APIs first show" }, { "ok", false }, { "runFolder", new Dictionary<string, object> { { "ok", true } } } };
+            cases.Add(check);
+            var path = Path.Combine(repo, "scripts", "FirstShow.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, "using XrmRun;\npublic class FirstShow : IScript\n{\n" + TargetDev + "    [Step(1, \"Wait\")] public void One(Ctx ctx)\n    {\n"
+                + "        ctx.Log(\"first show waits\");\n        for (var i = 0; i < 30; i++) { ctx.CheckCancel(); System.Threading.Thread.Sleep(50); }\n    }\n}");
+            control.OpenFile(path);
+            var tab = control.Active;
+            try
+            {
+                var builtAtOpen = tab.LayerAPanesBuilt;
+                var policy = LayerAPolicy.Defaults(EnvironmentTag.UAT).ConfirmedAs(EnvironmentTag.UAT);
+                policy.Set(Category.Unknown, RunMode.Manual, GridValue.Allow);
+                control.FakePolicy = policy;
+                var run = tab.RunAsync();
+                var running = await WaitFor(() => tab.LogText.Contains("first show waits"), LogWaitMs) && tab.Running;
+                var builtBeforeShow = tab.LayerAPanesBuilt;
+                control.SelectSideTab("Policy");
+                var builtByShow = tab.LayerAPanesBuilt; // read before PolicyTab, which would build it
+                var pane = tab.PolicyTab;
+                var during = "tag " + pane.TagBox.SelectedItem + ", Unknown manual " + pane.CellText(Category.Unknown, RunMode.Manual) + ", editable " + pane.GridEditable
+                    + ", alias [" + pane.AliasBox.Text + "]";
+                await run;
+                var after = pane.GridEditable;
+                control.SelectSideTab(PolicyLabels.ApisTab);
+                var apis = tab.ApisTab;
+                var loaded = await WaitFor(() => apis.RowNames.Length > 0, 5000);
+                var rows = string.Join(", ", apis.RowNames);
+                check["status"] = "built at open " + builtAtOpen + ", before the show " + builtBeforeShow + ", by the show " + builtByShow + ", running " + running
+                    + ", during the run [" + during + "], editable after " + after + ", APIs [" + rows + "] editable " + apis.OverridesEditable;
+                check["ok"] = !builtAtOpen && !builtBeforeShow && builtByShow && running && during == "tag UAT, Unknown manual Allow, editable False, alias [dev]" && after
+                    && loaded && rows == "contoso_ArchiveOldCases, contoso_GetScoreHistory, contoso_RecalculateScore" && apis.OverridesEditable
+                    && tab.LastResult?.Status == RunStatus.Success;
+            }
+            finally
+            {
+                control.FakePolicy = null;
+                control.SelectSideTab("Params");
+                control.CloseTab(tab);
+            }
+            check["statusText"] = control.StatusText;
+        }
+
+        // Spec 10.10: with the setting off and no XRMRUN_UI_TIMING, nothing is recorded and no trace file is made for this session.
+        static void DebugTracesOffCase(List<Dictionary<string, object>> cases)
+        {
+            var pid = "-" + Process.GetCurrentProcess().Id + ".txt";
+            var files = Directory.Exists(DebugTraces.Folder) ? Directory.GetFiles(DebugTraces.Folder).Where(f => f.EndsWith(pid, StringComparison.Ordinal)).ToList() : new List<string>();
+            cases.Add(new Dictionary<string, object>
+            {
+                { "label", "debug traces off" }, { "ok", !DebugTraces.On && DebugTraces.FilePath == null && files.Count == 0 && DebugTraces.SessionText(1) == null },
+                { "status", "on " + DebugTraces.On + ", file [" + DebugTraces.FilePath + "], files of this process " + files.Count }, { "runFolder", new Dictionary<string, object> { { "ok", true } } }
+            });
+        }
+
+        // The UI thread gap with nothing of ours running. Stack samples (2026-11-30) showed XrmToolBox's own start-up work on the UI
+        // thread here, 0.5-0.8 s: ToolLibrary.LoadTools, NewForm.PrepareCategories, PluginsForm2.DisplayPlugins. That work can start
+        // after a quiet second, so a one-second quiet window was not enough (2 of 4 runs flaky). Waits until the UI thread has been
+        // quiet for 1.5 s after the start-up gap was seen, or for 6 s in a row if it never shows, at most 20 s.
+        static async Task<Dictionary<string, object>> WaitForQuietUi()
+        {
+            var watched = Stopwatch.StartNew();
+            long worstIdleGap = 0, lastBusyAtMs = 0;
+            var sawStartupGap = false;
+            var idleStalls = new List<Dictionary<string, object>>();
+            while (watched.ElapsedMilliseconds < IdleWaitLimitMs)
+            {
+                var idle = new UiGap();
+                await idle.Watch(Task.Delay(250));
+                idleStalls.AddRange(idle.Stalls.Where(s => (long)s["gapMs"] >= StartupGapMs));
+                worstIdleGap = Math.Max(worstIdleGap, idle.MaxGapMs);
+                if (idle.MaxGapMs >= IdleBusyGapMs) lastBusyAtMs = watched.ElapsedMilliseconds;
+                if (idle.MaxGapMs >= StartupGapMs) sawStartupGap = true;
+                if (watched.ElapsedMilliseconds - lastBusyAtMs >= (sawStartupGap ? QuietAfterStartupMs : QuietWithoutStartupMs)) break;
+            }
+            return new Dictionary<string, object>
+            {
+                { "watchedMs", watched.ElapsedMilliseconds }, { "uiMaxGapMs", worstIdleGap }, { "sawStartupGap", sawStartupGap }, { "lastBusyAtMs", lastBusyAtMs },
+                { "stalls", idleStalls } // XrmToolBox's start-up work: its samples should show no XrmRun frame
+            };
         }
 
         // Spec 10.5: the Steps tab ends on the run's final statuses even when its status changes land after the run's end. Before
@@ -613,6 +725,93 @@ public class Hello : IScript
             }
             catch (Exception failed) { check["exception"] = failed.ToString(); }
             finally { explorer.OpenFolder = openFolder; }
+        }
+
+        // State and run history per environment (spec 6.3, 10.3): step 1 runs on Contoso Dev (alias dev) and saves an id; the tab
+        // moves to Contoso UAT (alias uat), the TargetEnv fix writes uat, and step 2 run alone there sees no id (state@uat.json is not
+        // state@dev.json). The history on uat lists only the uat run, with the All environments box shown unticked; ticked, it lists
+        // the dev run too, with its alias and tag, marked as another tag; its log's band says it was on another environment. Reset
+        // state on uat deletes only uat's file. The box belongs to the tab: another tab shows it unticked, the first one ticked again.
+        // historyalias: the history lists every alias's runs unticked too, so the case FAILS.
+        static async Task PerAliasCase(XrmRunControl control, List<Dictionary<string, object>> cases, string repo)
+        {
+            var check = new Dictionary<string, object> { { "label", "state and history per alias" }, { "ok", false }, { "runFolder", new Dictionary<string, object> { { "ok", true } } } };
+            cases.Add(check);
+            var explorer = control.Explorer;
+            string Listed() => string.Join(" / ", explorer.HistoryLines);
+            var runs = Path.Combine(repo, ".xrmrun", "runs", "PerAlias");
+            string devState = Path.Combine(runs, "state@dev.json"), uatState = Path.Combine(runs, "state@uat.json");
+            var file = Path.Combine(repo, "scripts", "PerAlias.cs");
+            // The cases after this one use the tab shown before it.
+            var shownBefore = control.Active;
+            var tabsBefore = control.Tabs.ToList();
+            try
+            {
+                File.WriteAllText(file, "using XrmRun;\npublic class PerAlias : IScript\n{\n" + TargetDev
+                    + "    [Step(1, \"Store\")] public void Store(Ctx ctx) { ctx.State[\"accountId\"] = new System.Guid(\"3f2504e0-4f89-11d3-9a0c-0305e82c3301\"); }\n"
+                    + "    [Step(2, \"Read\")] public void Read(Ctx ctx) { ctx.Log(\"accountId \", ctx.State.ContainsKey(\"accountId\") ? ctx.State[\"accountId\"] : \"none\"); }\n}");
+                control.OpenFile(file);
+                var tab = control.Active;
+                await control.RunAsync(1);
+                var devRun = tab.LastResult?.RunId;
+                var savedOnDev = tab.LastResult?.Status == RunStatus.Success && File.Exists(devState);
+
+                // To Contoso UAT, TargetEnv fixed to uat, then step 2 alone.
+                tab.PickConnection(control.Connections.First(c => c.Alias == "uat"));
+                var bar = await WaitFor(() => tab.MismatchBarShown, 5000);
+                tab.MismatchFixButton.PerformClick();
+                var onUat = tab.Connection.Alias == "uat" && await WaitFor(() => !tab.MismatchBarShown, 5000);
+                await control.RunAsync(2);
+                var uatRun = tab.LastResult?.RunId;
+                var step2 = tab.LastResult?.Status == RunStatus.Success && control.LogText.Contains("accountId none") && !control.LogText.Contains("accountId 3f2504e0");
+                check["state"] = "saved on dev " + savedOnDev + ", bar " + bar + ", on uat " + onUat + ", step 2 on uat sees none " + step2 + ", uat file " + File.Exists(uatState);
+
+                // The history on uat: only the uat run, the box shown unticked.
+                var own = await WaitFor(() => explorer.HistoryEntries.Select(e => e.RunId).SequenceEqual(new[] { uatRun }) && explorer.HistoryAllEnvironmentsShown == false, 5000)
+                    && explorer.HistoryLines[0].Contains("| uat · Manual");
+                check["ownHistory"] = own + ", box " + explorer.HistoryAllEnvironmentsShown + ": " + Listed();
+
+                // All environments: both runs, alias and tag, the dev run marked as another tag; its log says another environment.
+                explorer.TickAllEnvironments(true);
+                var all = await WaitFor(() => explorer.HistoryEntries.Select(e => e.RunId).SequenceEqual(new[] { uatRun, devRun }), 5000)
+                    && tab.HistoryAllEnvironments && explorer.HistoryLines[0].Contains("| uat · UAT · Manual") && !explorer.HistoryLines[0].Contains("other tag")
+                    && explorer.HistoryLines[1].Contains("| dev · Dev · Manual") && explorer.HistoryLines[1].EndsWith(" | other tag Dev", StringComparison.Ordinal);
+                check["allHistory"] = all + ": " + Listed();
+                explorer.ClickHistory(1);
+                var band = await WaitFor(() => tab.LogPane.PastRunId == devRun, 5000)
+                    && tab.LogText.Contains("Another environment: this run was on dev (Dev), not on this tab's uat.");
+                check["band"] = band + ": " + tab.LogText.Split('\n').Take(3).Aggregate((a, b) => a + " | " + b);
+
+                // Reset state on uat: only uat's file goes.
+                await control.RunAsync(1);
+                var uatSaved = File.Exists(uatState);
+                control.SelectSideTab("Steps");
+                control.ConfirmReset = () => true;
+                var before = control.StatusText;
+                control.StepsTab.ResetButton.PerformClick();
+                await WaitFor(() => control.StatusText != before, 5000);
+                control.ConfirmReset = null;
+                var reset = uatSaved && !File.Exists(uatState) && File.Exists(devState) && string.Equals(control.StatusText, "State reset: deleted " + uatState, StringComparison.OrdinalIgnoreCase);
+                check["reset"] = reset + ", status [" + control.StatusText + "]";
+
+                // The box belongs to the tab.
+                control.OpenFile(Path.Combine(repo, "scripts", "RunOpen.cs"));
+                var other = control.Active;
+                var otherUnticked = other != tab && !other.HistoryAllEnvironments && await WaitFor(() => explorer.HistoryAllEnvironmentsShown != true, 5000);
+                control.ShowTab(tab);
+                var tickedAgain = await WaitFor(() => explorer.HistoryAllEnvironmentsShown == true && explorer.HistoryEntries.Count == 3, 5000);
+                check["perTab"] = "other tab unticked " + otherUnticked + ", first tab ticked again " + tickedAgain;
+
+                check["ok"] = savedOnDev && bar && onUat && step2 && own && all && band && reset && otherUnticked && tickedAgain;
+                explorer.TickAllEnvironments(false);
+            }
+            catch (Exception failed) { check["exception"] = failed.ToString(); }
+            finally
+            {
+                control.ConfirmReset = null;
+                foreach (var opened in control.Tabs.Except(tabsBefore).ToList()) if (!opened.Running) control.CloseTab(opened);
+                if (control.Tabs.Contains(shownBefore)) control.ShowTab(shownBefore);
+            }
         }
 
         // Explorer (spec 10.1, 10.3): the scripts root is the repo folder by default, so the scripts the cases before wrote show and
@@ -1602,7 +1801,7 @@ public class Hello : IScript
                 + "    [Step(2, \"Read\")] public void Read(Ctx ctx) { ctx.Log(\"accountId \", ctx.State.ContainsKey(\"accountId\") ? ctx.State[\"accountId\"] : \"none\"); }\n}";
             var check = new Dictionary<string, object> { { "label", "Reset state" }, { "ok", false } };
             cases.Add(check);
-            var statePath = Path.Combine(SelfTestRepo(), ".xrmrun", "runs", "StateCase", "state.json");
+            var statePath = Path.Combine(SelfTestRepo(), ".xrmrun", "runs", "StateCase", "state@dev.json");
             control.Pane.Editor.Text = stateSteps;
             await control.RunAsync(1);
             check["savedAfterStep1"] = File.Exists(statePath);
@@ -1998,6 +2197,292 @@ public class Hello : IScript
                 && (string)check["runJsonCleanup"] == "Always Success" && ids.Count == 3 && left == 0;
         }
 
+        // Spec 5, 10.5: ctx.Expect. Step 2 makes three checks, one fails: the log shows ✓ and ✗ lines in the success and error
+        // colours, step 2 ends Failed with "1 of 3 checks failed: ...", step 3 is Skipped, the cleanup still runs and its own check
+        // holds. The Steps tab shows "2/3 checks" in the error colour beside step 2, with the list open (a failed check opens it; a
+        // click closes and opens it), and "1/1 check" beside the cleanup, whose list opens on a click. run.json lists the four
+        // checks, the cleanup's with step null and cleanup true.
+        // checks: the Steps tab shows no checks, so the case FAILS.
+        static async Task ChecksCase(XrmRunControl control, List<Dictionary<string, object>> cases)
+        {
+            const string source = "using XrmRun;\npublic class OutboxChecks : IScript\n{\n" + TargetDev
+                + "    const string Cleanup = \"Always\"; // @host options=Always|OnSuccess|Never\n"
+                + "    [Step(1, \"Arrange\")] public void Arrange(Ctx ctx) { ctx.Log(\"arrange\"); }\n"
+                + "    [Step(2, \"Assert\")] public void Assert(Ctx ctx)\n    {\n"
+                + "        ctx.Expect(true, \"a child outbox appears\");\n"
+                + "        ctx.Expect(false, \"the child targets Outlook\");\n"
+                + "        ctx.Expect(true, \"the child has a folder id\");\n    }\n"
+                + "    [Step(3, \"Report\")] public void Report(Ctx ctx) { ctx.Log(\"report\"); }\n"
+                + "    [Cleanup] public void Clean(Ctx ctx) { ctx.Expect(true, \"nothing left behind\"); }\n}";
+            const string passed = CheckResult.PassedMark, failed = CheckResult.FailedMark;
+            await RunCase(control, cases, "ctx.Expect checks", source, RunStatus.Failed, "Failed: 1 of 3 checks failed: the child targets Outlook",
+                new[] { passed + "a child outbox appears", failed + "the child targets Outlook", passed + "the child has a folder id", passed + "nothing left behind" }, "Fail", 2);
+            var check = new Dictionary<string, object>();
+            var steps = control.StepsTab;
+            try
+            {
+                var lines = control.LogText.Split('\n');
+                int LineOf(string text) => Array.FindIndex(lines, l => l == text);
+                var failedLine = LineOf(failed + "the child targets Outlook");
+                var passedLine = LineOf(passed + "a child outbox appears");
+                string ColourName(int line) => control.LogPane.ColorOfLine(line).ToArgb() == StepsPane.PassedColor.ToArgb() ? "success"
+                    : control.LogPane.ColorOfLine(line).ToArgb() == StepsPane.FailedColor.ToArgb() ? "error" : control.LogPane.ColorOfLine(line).Name;
+                check["logColours"] = failedLine < 0 || passedLine < 0 ? "lines not found" : "passed " + ColourName(passedLine) + ", failed " + ColourName(failedLine);
+                check["paneRows"] = string.Join(", ", steps.RowTexts) + ", " + steps.CleanupRowText;
+                check["step1Checks"] = steps.ChecksTextOf(1);
+                check["step2Checks"] = steps.ChecksTextOf(2) + (steps.ChecksShowFailed(2) ? " (error colour)" : "");
+                check["step2ListOpen"] = string.Join(" | ", steps.CheckLinesOf(2));
+                steps.ToggleChecks(2);
+                check["step2ListClosed"] = string.Join(" | ", steps.CheckLinesOf(2));
+                steps.ToggleChecks(2);
+                check["step2ListReopened"] = string.Join(" | ", steps.CheckLinesOf(2));
+                check["cleanupChecks"] = steps.ChecksTextOf(null) + (steps.ChecksShowFailed(null) ? " (error colour)" : "");
+                check["cleanupListBefore"] = string.Join(" | ", steps.CheckLinesOf(null));
+                steps.ToggleChecks(null);
+                check["cleanupListAfterClick"] = string.Join(" | ", steps.CheckLinesOf(null));
+                var runJson = control.LastResult == null ? null : ReadJson(Path.Combine(control.LastResult.RunFolder, "run.json"));
+                var listed = (runJson?["checks"] as System.Collections.IEnumerable)?.Cast<Dictionary<string, object>>()
+                    .Select(c => (c["step"] ?? "null") + (c.ContainsKey("cleanup") ? " cleanup" : "") + " " + c["message"] + " " + c["ok"]);
+                check["runJsonChecks"] = listed == null ? null : string.Join(", ", listed);
+                const string list = "✓ a child outbox appears | ✗ the child targets Outlook | ✓ the child has a folder id";
+                check["ok"] = (string)check["logColours"] == "passed success, failed error"
+                    && (string)check["paneRows"] == "1 Success, 2 Failed, 3 Skipped, Cleanup Success" && check["step1Checks"] == null
+                    && (string)check["step2Checks"] == "2/3 checks (error colour)" && (string)check["step2ListOpen"] == list
+                    && (string)check["step2ListClosed"] == "" && (string)check["step2ListReopened"] == list
+                    && (string)check["cleanupChecks"] == "1/1 check" && (string)check["cleanupListBefore"] == "" && (string)check["cleanupListAfterClick"] == "✓ nothing left behind"
+                    && (string)check["runJsonChecks"] == "2 a child outbox appears True, 2 the child targets Outlook False, 2 the child has a folder id True, null cleanup nothing left behind True"
+                    && !control.LogText.Contains("report");
+            }
+            catch (Exception thrown) { check["exception"] = thrown.ToString(); check["ok"] = false; }
+            cases.Last()["checks"] = check;
+            if (!(bool)check["ok"]) cases.Last()["ok"] = false;
+        }
+
+        // Spec 4.2, 8.4, 9: // @include. The script pulls in helpers/IncludeFinders.cs from the scripts folder (here the repo folder):
+        // the run succeeds with the helper's log line, the log names the included file, run.json lists it with the sha256 of its bytes
+        // and the run folder keeps a copy under included/. A second script includes a file that isn't there: CompileError, the error
+        // on its @include line (1,1) in the log, nothing run.
+        // include: the script's @include line is left out, so the helper's class is unknown and the first case FAILS.
+        static async Task IncludeCases(XrmRunControl control, List<Dictionary<string, object>> cases, string repo)
+        {
+            var helper = Path.Combine(repo, "helpers", "IncludeFinders.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(helper));
+            File.WriteAllText(helper, "public static class IncludeFinders\n{\n    public static string Outbox() => \"found by the included helper\";\n}\n");
+            var source = (BreakMode == "include" ? "" : "// @include helpers/IncludeFinders.cs\n")
+                + "using XrmRun;\npublic class WithHelper : IScript\n{\n" + TargetDev + "    public void Run(Ctx ctx) { ctx.Log(IncludeFinders.Outbox()); }\n}";
+            await RunCase(control, cases, "@include helper", source, RunStatus.Success, "Success", new[] { "Included: helpers/IncludeFinders.cs", "found by the included helper" });
+            var check = new Dictionary<string, object>();
+            try
+            {
+                var result = control.LastResult;
+                var runJson = result == null ? null : ReadJson(Path.Combine(result.RunFolder, "run.json"));
+                var listed = (runJson?["includes"] as System.Collections.IEnumerable)?.Cast<Dictionary<string, object>>().ToList();
+                string sha;
+                using (var sha256 = System.Security.Cryptography.SHA256.Create()) sha = string.Concat(sha256.ComputeHash(File.ReadAllBytes(helper)).Select(b => b.ToString("x2")));
+                check["runJsonIncludes"] = listed == null ? null : string.Join(", ", listed.Select(i => i["path"] + " " + i["sha256"]));
+                var copy = result == null ? null : Path.Combine(result.RunFolder, "included", "helpers", "IncludeFinders.cs");
+                check["copied"] = copy != null && File.Exists(copy) && File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(helper));
+                check["ok"] = (string)check["runJsonIncludes"] == "helpers/IncludeFinders.cs " + sha && (bool)check["copied"];
+            }
+            catch (Exception thrown) { check["exception"] = thrown.ToString(); check["ok"] = false; }
+            cases.Last()["includes"] = check;
+            if (!(bool)check["ok"]) cases.Last()["ok"] = false;
+
+            var missing = "// @include helpers/Missing.cs\nusing XrmRun;\npublic class MissingHelper : IScript\n{\n" + TargetDev + "    public void Run(Ctx ctx) { ctx.Log(\"missing-helper script ran\"); }\n}";
+            await RunCase(control, cases, "@include missing", missing, RunStatus.CompileError, "CompileError: 1 error",
+                new[] { "ERROR XR0004 (1,1): @include helpers/Missing.cs: no such file in the scripts folder." });
+            if (control.LogText.Contains("missing-helper script ran")) cases.Last()["ok"] = false;
+        }
+
+        // Spec 10.8: a run's log starts with its header, whatever the order the run's line posts and its end reach the UI thread in.
+        // The post that shows the run's lines is held back 300 ms (as a busy UI thread makes it); a run that ends CompileError (its
+        // errors are added by the run's end) still shows the header first, then the error.
+        // logorder: the run's end adds its errors without first showing the lines still on their way, so the case FAILS.
+        static async Task LogOrderCase(XrmRunControl control, List<Dictionary<string, object>> cases)
+        {
+            var check = new Dictionary<string, object> { { "label", "log order" }, { "ok", false }, { "runFolder", new Dictionary<string, object> { { "ok", true } } } };
+            cases.Add(check);
+            const string error = "ERROR XR0004 (1,1): @include helpers/Missing.cs: no such file in the scripts folder.";
+            try
+            {
+                control.Pane.Editor.Text = "// @include helpers/Missing.cs\nusing XrmRun;\npublic class LogOrder : IScript\n{\n" + TargetDev + "    public void Run(Ctx ctx) { }\n}";
+                ScriptTab.LogPostDelayMs = 300;
+                await control.RunAsync();
+                var atEnd = control.LogText.Split('\n').Where(l => l.Length > 0).ToList();
+                await WaitFor(() => control.LogText.Contains("Run " + control.LastResult?.RunId), 3000);
+                await Task.Delay(400); // a post still held back lands now
+                var lines = control.LogText.Split('\n').Where(l => l.Length > 0).ToList();
+                var header = lines.FindIndex(l => l.StartsWith("Run " + control.LastResult?.RunId + " → ", StringComparison.Ordinal));
+                var errorAt = lines.IndexOf(error);
+                check["atEnd"] = string.Join(" | ", atEnd);
+                check["lines"] = string.Join(" | ", lines);
+                check["status"] = "result " + control.LastResult?.Status + ", header at " + header + ", error at " + errorAt + ", link [" + control.LogLinkOnLine(0) + "]";
+                check["ok"] = control.LastResult?.Status == RunStatus.CompileError && header == 0 && errorAt > 0 && atEnd.FirstOrDefault()?.StartsWith("Run ", StringComparison.Ordinal) == true
+                    && control.LogLinkOnLine(0) == control.LastResult?.RunFolder && lines.Count(l => l == error) == 1;
+            }
+            catch (Exception thrown) { check["exception"] = thrown.ToString(); }
+            finally { ScriptTab.LogPostDelayMs = 0; }
+            check["statusText"] = control.StatusText;
+        }
+
+        // Spec 4.6, 10.1, 10.3, 10.5: scenarios in the UI. A script with three scenarios opens: the Params tab's dropdown lists
+        // (file values) then them, the Run menu offers Run all scenarios (3). Picking Outlook marks and disables the consts it sets and
+        // shows its values; the file's bytes and the buffer stay as they were. Run takes it: the log header and the next line name it,
+        // the run folder ends with it, the history row shows it. Run all scenarios runs the three in turn (the status line counts them
+        // and sums them up, the Steps tab follows, a history row each, Teams failing a check), the pick stays Outlook; the history
+        // filter keeps one scenario. Reset state on Outlook deletes its state alone. A bridge series of the same file shows its
+        // progress in the status line and the scenario on the toolbar. A scenario renamed in the buffer gives way to (file values).
+        // scenarios: the pick is dropped, so nothing is marked and Run runs the file's values: the case FAILS.
+        static async Task ScenariosCase(XrmRunControl control, List<Dictionary<string, object>> cases, string repo)
+        {
+            var check = new Dictionary<string, object> { { "label", "scenarios" }, { "ok", false }, { "runFolder", new Dictionary<string, object> { { "ok", true } } } };
+            cases.Add(check);
+            var file = Path.Combine(repo, "scripts", "ScenarioDemo.cs");
+            var source = "using XrmRun;\n"
+                + "[Scenario(\"Outlook\", \"Target=Outlook\", \"TimeoutSec=300\")]\n[Scenario(\"Slow flow\", \"TimeoutSec=600\")]\n[Scenario(\"Teams\", \"Target=Teams\")]\n"
+                + "public class ScenarioDemo : IScript\n{\n" + TargetDev
+                + "    const string Target = \"SharePoint\"; // @param options=SharePoint|Outlook|Teams\n"
+                + "    const int TimeoutSec = 120; // @param min=10 max=600\n"
+                + "    [Step(1, \"Store\")] public void Store(Ctx ctx) { ctx.State[\"target\"] = Target; ctx.Log(\"target \", Target, \" timeout \", TimeoutSec); System.Threading.Thread.Sleep(300); }\n"
+                + "    [Step(2, \"Check\")] public void Check(Ctx ctx) { ctx.Expect(Target != \"Teams\", \"the target isn't Teams\"); ctx.Expect(true, \"always\"); }\n}\n";
+            var explorer = control.Explorer;
+            var ok = new List<bool>();
+            void Note(string key, bool passed, string seen)
+            {
+                ok.Add(passed);
+                check[key] = (passed ? "" : "FAILED ") + seen;
+            }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, source);
+                var bytes = File.ReadAllBytes(file);
+                control.OpenFile(file);
+                var tab = control.Active;
+                var pane = control.ParamsTab;
+                control.SelectSideTab("Params");
+                var listed = await WaitFor(() => pane.ScenarioItems.Count == 4, 8000);
+                Note("listed", listed && string.Join(", ", pane.ScenarioItems) == "(file values), Outlook, Slow flow, Teams"
+                    && pane.ScenarioDescription == "The values written in the file. Changing a control rewrites its const." && pane.MarkedRows.Count == 0
+                    && string.Join(", ", control.RunMenuItems) == "Run all steps, Run all scenarios (3)",
+                    string.Join(", ", pane.ScenarioItems) + " [" + pane.ScenarioDescription + "] menu " + string.Join(", ", control.RunMenuItems));
+
+                // Pick Outlook: its consts marked, disabled, with its values; the file and the buffer as they were.
+                pane.ChooseScenario("Outlook");
+                Note("picked", string.Join(", ", pane.MarkedRows) == "Target, TimeoutSec" && pane.DisabledRows.SequenceEqual(new[] { "Target", "TimeoutSec" })
+                    && pane.RowTexts.Contains("Target=Outlook") && pane.RowTexts.Contains("TimeoutSec=300") && pane.RowTexts.Contains("TargetEnv=dev")
+                    && pane.ScenarioDescription == "Sets for this run: Target=Outlook, TimeoutSec=300. The file keeps its values."
+                    && File.ReadAllBytes(file).SequenceEqual(bytes) && control.Pane.Editor.Text == source && !control.Pane.IsDirty
+                    && tab.Scenario == "Outlook" && control.StepsTab.HeadText == "Scenario: Outlook",
+                    "marked " + string.Join(", ", pane.MarkedRows) + ", disabled " + string.Join(", ", pane.DisabledRows) + ", rows " + string.Join(", ", pane.RowTexts)
+                    + " [" + pane.ScenarioDescription + "], head [" + control.StepsTab.HeadText + "], dirty " + control.Pane.IsDirty);
+
+                // Run takes Outlook.
+                control.SelectSideTab("Steps");
+                await control.RunAsync();
+                var run = control.LastResult;
+                var lines = control.LogText.Split('\n').ToList();
+                await WaitFor(() => explorer.HistoryLines.Any(l => l.StartsWith("Success " + run?.RunId + "-Outlook ", StringComparison.Ordinal)), 5000);
+                Note("run", run?.Status == RunStatus.Success && run.Scenario == "Outlook" && run.RunFolder.EndsWith("-Outlook", StringComparison.Ordinal)
+                    && lines[0] == RunHeader.Format(run.RunId, run.RunFolder, "Outlook") && lines[1] == "Scenario: Outlook · Target=Outlook, TimeoutSec=300"
+                    && control.LogText.Contains("target Outlook timeout 300") && File.ReadAllBytes(file).SequenceEqual(bytes)
+                    && explorer.HistoryLines.Any(l => l.StartsWith("Success " + run.RunId + "-Outlook ", StringComparison.Ordinal) && l.EndsWith(" | scenario Outlook | checks 2/2", StringComparison.Ordinal))
+                    && explorer.HistoryFilterItems.SequenceEqual(new[] { "> All scenarios", "Outlook" }),
+                    "result " + run?.Status + " " + run?.Scenario + ", log " + string.Join(" | ", lines.Take(3)) + ", history " + string.Join(" / ", explorer.HistoryLines.Take(2))
+                    + ", filter " + string.Join(", ", explorer.HistoryFilterItems));
+
+                // Run all scenarios: the status line and the Steps tab follow the series.
+                var seen = new List<string>();
+                var series = control.RunAllScenariosAsync();
+                while (!series.IsCompleted)
+                {
+                    var now = control.StatusText + " / " + control.StepsTab.HeadText;
+                    if (seen.LastOrDefault() != now) seen.Add(now);
+                    await Task.Delay(15);
+                }
+                await series;
+                var expectedSeen = new[]
+                {
+                    "Scenario 1/3 · Outlook · Running... / Scenario 1/3 · Outlook", "Scenario 2/3 · Slow flow · Running... / Scenario 2/3 · Slow flow",
+                    "Scenario 3/3 · Teams · Running... / Scenario 3/3 · Teams"
+                };
+                var log = control.LogText;
+                string ScenarioOfHeader(string header)
+                {
+                    var at = header.IndexOf(" · scenario ", StringComparison.Ordinal);
+                    var arrow = header.IndexOf(" → ", StringComparison.Ordinal);
+                    return at < 0 || arrow < at ? "(none)" : header.Substring(at + 12, arrow - at - 12);
+                }
+                var headers = log.Split('\n').Where(l => RunHeader.FolderOf(l) != null).Select(ScenarioOfHeader).ToList();
+                var historied = await WaitFor(() => explorer.HistoryEntries.Count(e => e.Scenario != null) == 4, 5000);
+                var teams = explorer.HistoryLines.FirstOrDefault(l => l.Contains(" | scenario Teams"));
+                Note("series", IsSubsequence(expectedSeen, seen) && control.StatusText == "Failed · 3 scenarios: 2 passed, 1 failed" && control.LastResult?.Scenario == "Teams"
+                    && string.Join(", ", headers) == "Outlook, Slow flow, Teams" && log.Contains("target Teams timeout 120") && log.Contains("target SharePoint timeout 600")
+                    && log.Contains("All scenarios: Failed · Outlook Success, Slow flow Success, Teams Failed")
+                    && historied && teams?.EndsWith(" | checks 1/2 failed", StringComparison.Ordinal) == true && tab.Scenario == "Outlook"
+                    && control.StepsTab.HeadText == "Scenario: Teams" && File.ReadAllBytes(file).SequenceEqual(bytes),
+                    "seen " + string.Join(" > ", seen) + ", status [" + control.StatusText + "], headers " + string.Join(", ", headers) + ", Teams row [" + teams + "], pick " + tab.Scenario
+                    + ", head [" + control.StepsTab.HeadText + "]");
+
+                // The history filter keeps one scenario.
+                explorer.FilterHistory("Teams");
+                var filtered = explorer.HistoryEntries.Select(e => e.Scenario).ToList();
+                explorer.FilterHistory("All scenarios");
+                Note("filter", filtered.Count == 1 && filtered[0] == "Teams" && explorer.HistoryEntries.Count == 4,
+                    "Teams only: " + string.Join(", ", filtered) + "; all: " + explorer.HistoryEntries.Count);
+
+                // Reset state on Outlook leaves the others.
+                var runs = Path.GetDirectoryName(run.RunFolder);
+                string State(string name) => Path.Combine(runs, name == null ? "state@dev.json" : "state." + name + "@dev.json");
+                pane.ChooseScenario("Outlook");
+                var before = string.Join(", ", new[] { "Outlook", "Slowflow", "Teams" }.Where(n => File.Exists(State(n))));
+                control.ConfirmReset = () => true;
+                var statusBefore = control.StatusText;
+                control.StepsTab.ResetButton.PerformClick();
+                await WaitFor(() => control.StatusText != statusBefore, 5000);
+                control.ConfirmReset = null;
+                var after = string.Join(", ", new[] { "Outlook", "Slowflow", "Teams" }.Where(n => File.Exists(State(n))));
+                Note("reset", before == "Outlook, Slowflow, Teams" && after == "Slowflow, Teams"
+                    && string.Equals(control.StatusText, "State of scenario Outlook reset: deleted " + State("Outlook"), StringComparison.OrdinalIgnoreCase)
+                    && control.StepsTab.ResetButton.Text == "Reset state · Outlook",
+                    "before " + before + ", after " + after + ", status [" + control.StatusText + "], button [" + control.StepsTab.ResetButton.Text + "]");
+
+                // A bridge series of the file: the same progress, and the toolbar names the scenario at work.
+                control.BridgeStatesShown.Clear();
+                var bridgeSeen = new List<string>();
+                var bridge = Task.Run(() => AskBridgeForLines(new BridgeRequest(BridgeCommand.Run, file, null, true, null, true).ToLine(), 30000));
+                while (!bridge.IsCompleted)
+                {
+                    var now = control.StatusText + " / " + control.StepsTab.HeadText;
+                    if (bridgeSeen.LastOrDefault() != now) bridgeSeen.Add(now);
+                    await Task.Delay(15);
+                }
+                var bridgeResult = ResultOf((await bridge)?.LastOrDefault());
+                await WaitFor(() => !control.Running, 10000);
+                var names = (bridgeResult?["scenarios"] as System.Collections.IEnumerable)?.Cast<Dictionary<string, object>>().Select(s => s["name"] + " " + s["status"]).ToList();
+                Note("bridgeSeries", IsSubsequence(new[] { "Scenario 2/3 · Slow flow · Bridge run... / Scenario 2/3 · Slow flow" }, bridgeSeen)
+                    && control.BridgeStatesShown.Contains("Agent running · ScenarioDemo.cs · Slow flow") && (string)bridgeResult?["status"] == "Failed"
+                    && names != null && string.Join(", ", names) == "Outlook Success, Slow flow Success, Teams Failed" && control.StatusText == "Failed · 3 scenarios: 2 passed, 1 failed"
+                    && control.Active == tab,
+                    "seen " + string.Join(" > ", bridgeSeen) + ", toolbar " + string.Join(" > ", control.BridgeStatesShown) + ", result " + (names == null ? "none" : string.Join(", ", names))
+                    + ", status [" + control.StatusText + "]");
+
+                // A scenario renamed in the buffer: the pick gives way to (file values). The buffer goes back as it was.
+                pane.ChooseScenario("Outlook");
+                control.SelectSideTab("Params");
+                control.Pane.Editor.Text = source.Replace("[Scenario(\"Outlook\"", "[Scenario(\"Mail\"");
+                var renamed = await WaitFor(() => pane.ScenarioItems.Contains("Mail"), 5000);
+                Note("renamed", renamed && tab.Scenario == null && pane.MarkedRows.Count == 0 && pane.ScenarioDescription.StartsWith("The values written", StringComparison.Ordinal)
+                    && control.StepsTab.HeadText == "Scenario: (file values)",
+                    "items " + string.Join(", ", pane.ScenarioItems) + ", pick [" + tab.Scenario + "], marked " + string.Join(", ", pane.MarkedRows) + ", head [" + control.StepsTab.HeadText + "]");
+                control.Pane.Editor.Text = source;
+                control.Pane.Save();
+                check["ok"] = ok.Count == 8 && ok.All(o => o);
+            }
+            catch (Exception thrown) { check["exception"] = thrown.ToString(); }
+            check["statusText"] = control.StatusText;
+        }
+
         static bool InFakeService(XrmRunControl control, Guid accountId)
         {
             try
@@ -2127,6 +2612,53 @@ public class Hello : IScript
         // commands, the template's path and the dotnet build line. The snippet's status command, run as written from the temp folder
         // (outside the repo), exits 0 and lists the discovery folder.
         // agentpaths: the window looks in XrmRun.dll's folder (Plugins\), so the paths are wrong and "not found" (the case FAILS).
+        // The tool's logo (XrmToolBox docs: SmallImageBase64 32 x 32, BigImageBase64 80 x 80): the export metadata holds both as PNGs
+        // of those sizes, XrmToolBox's manifest (Plugins\manifest.json, what its tool list draws from) holds the same, the
+        // BackgroundColor parses, and the tab icon is set at the small icon size. logo: reads SmallImageBase64 as null (the case FAILS).
+        static void ToolLogoCase(XrmRunControl control, List<Dictionary<string, object>> cases)
+        {
+            var metadata = typeof(XrmRunPlugin).GetCustomAttributes(typeof(System.ComponentModel.Composition.ExportMetadataAttribute), false)
+                .Cast<System.ComponentModel.Composition.ExportMetadataAttribute>().ToDictionary(a => a.Name, a => a.Value as string);
+            if (BreakMode == "logo") metadata["SmallImageBase64"] = null;
+            string Png(string base64, int size)
+            {
+                if (string.IsNullOrEmpty(base64)) return "missing";
+                try
+                {
+                    var bytes = Convert.FromBase64String(base64);
+                    if (bytes.Length < 8 || bytes[0] != 0x89 || bytes[1] != (byte)'P' || bytes[2] != (byte)'N' || bytes[3] != (byte)'G') return "not a PNG";
+                    using (var stream = new MemoryStream(bytes))
+                    using (var image = System.Drawing.Image.FromStream(stream))
+                        return image.Width == size && image.Height == size ? "ok" : image.Width + " x " + image.Height;
+                }
+                catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
+            }
+            var small = Png(metadata["SmallImageBase64"], 32);
+            var big = Png(metadata["BigImageBase64"], 80);
+            string color;
+            try { color = System.Drawing.ColorTranslator.FromHtml(metadata["BackgroundColor"]).ToArgb().ToString("X8"); }
+            catch (Exception ex) { color = ex.Message; }
+            string manifest;
+            try
+            {
+                var entry = XrmToolBox.Extensibility.Manifest.ManifestLoader.ReadManifest().PluginMetadata.FirstOrDefault(p => p.Name == "XrmRun");
+                manifest = entry == null ? "no XrmRun entry"
+                    : entry.SmallImageBase64 == metadata["SmallImageBase64"] && entry.BigImageBase64 == metadata["BigImageBase64"] && entry.BackgroundColor == metadata["BackgroundColor"] ? "same"
+                    : "differs (version " + entry.Version + ")";
+            }
+            catch (Exception ex) { manifest = ex.GetType().Name + ": " + ex.Message; }
+            var tab = control.PluginIcon;
+            var tabSize = tab == null ? "missing" : tab.Width + " x " + tab.Height;
+            var expectedTab = SystemInformation.SmallIconSize.Width + " x " + SystemInformation.SmallIconSize.Height;
+            cases.Add(new Dictionary<string, object>
+            {
+                { "label", "tool logo" }, { "runFolder", new Dictionary<string, object> { { "ok", true } } },
+                { "logText", "SmallImageBase64 (32 px): " + small + "\nBigImageBase64 (80 px): " + big + "\nBackgroundColor " + metadata["BackgroundColor"] + ": " + color
+                    + "\nmanifest.json: " + manifest + "\ntab icon: " + tabSize + " (small icon size " + expectedTab + ")" },
+                { "ok", small == "ok" && big == "ok" && color == "FF1F4FD1" && manifest == "same" && tabSize == expectedTab }
+            });
+        }
+
         static async Task AgentCliCase(XrmRunControl control, List<Dictionary<string, object>> cases)
         {
             var folder = Path.Combine(XrmToolBox.Extensibility.Paths.PluginsPath, "XrmRun");
@@ -2144,6 +2676,11 @@ public class Hello : IScript
                 copiedLine = dialog.CopiedShown;
             });
             var setup = XrmRunControl.InstalledAgentSetup();
+            // run-xtb-selftest.ps1 put the download mark on every cli file and set no policy: the marks are gone and the snippet's
+            // status command, which sets RemoteSigned for its own process and no other policy, runs on this machine's policy.
+            await XrmRunControl.RemoveDownloadMarksOnce();
+            var cliFiles = Directory.GetFiles(Path.Combine(folder, AgentSetup.CliFolder), "*", SearchOption.AllDirectories);
+            var marked = cliFiles.Where(ScriptHost.HasDownloadMark).Select(f => f.Substring(folder.Length + 1)).ToList();
             var snippet = copied.Count == 3 ? copied[2] : string.Empty;
             var template = Path.Combine(folder, AgentSetup.CliFolder, AgentSetup.CsprojTemplateFile);
             var guide = Path.Combine(folder, AgentSetup.CliFolder, AgentSetup.AgentGuideFile);
@@ -2165,8 +2702,10 @@ public class Hello : IScript
             {
                 { "label", "agent CLI in Settings" }, { "runFolder", new Dictionary<string, object> { { "ok", true } } },
                 { "logText", "CLI shown: " + cli + "\nAbstractions shown: " + abstractions + "\nnot found line: [" + missing + "]\ncopied: " + copied.Count + " texts, then [" + copiedLine + "]"
+                    + "\ncli files " + cliFiles.Length + ", download mark left on " + marked.Count + (marked.Count > 0 ? ": " + string.Join(", ", marked) : "")
                     + "\nstatus from " + Path.GetTempPath() + ": " + status + "\nexit " + exit + ": " + output.Replace("\r", "").Replace("\n", " | ") },
-                { "ok", pathsOk && copiesOk && statusOk }
+                { "ok", pathsOk && copiesOk && statusOk && marked.Count == 0
+                    && System.Text.RegularExpressions.Regex.Matches(status, @"-ExecutionPolicy\s+(\w+)").Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value).SequenceEqual(new[] { AgentSetup.ExecutionPolicy }) }
             });
         }
 
@@ -2174,6 +2713,7 @@ public class Hello : IScript
         static (int Exit, string Output) RunOutside(string program, string arguments, string folder)
         {
             var start = new ProcessStartInfo(program, arguments) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.EnvironmentVariables.Remove("PSExecutionPolicyPreference"); // the command's own policy only
             using (var process = Process.Start(start))
             {
                 var output = process.StandardOutput.ReadToEndAsync();
@@ -2525,13 +3065,15 @@ public class Hello : IScript
         // bridge.publishdone (those runs ended) with bridge.publishdone.json, and on bridge.done asks an approval question and closes
         // itself as the user would (CloseTool) before it shows, then checks the question was refused at once and the discovery file
         // went with the tool. The repo folder is
-        // .xtb\bridge-check. A script named *-slow* streams 6 log lines over 3 s and ends Success, *-long* 12 over 6 s, *-endless* 240
+        // .xtb\bridge-check, its scripts folder samples (where the check copies the shipped samples, whose @include paths are
+        // relative to it; the check's other scripts sit outside it and include nothing). A script named *-slow* streams 6 log lines over 3 s and ends Success, *-long* 12 over 6 s, *-endless* 240
         // over 2 minutes, all without running; any other request gets the tool's own answer (a real validate or run on the fake).
         // bridgeswitch: turns the switch off outside the Policy tab (the pipe stays up, the check FAILS).
         static async Task<Dictionary<string, object>> BridgeScenario(XrmRunControl control)
         {
             var dir = Path.Combine(AppRoot(), "selftest");
             Directory.CreateDirectory(dir);
+            control.Settings.ScriptsRoot = "samples";
             control.RepoRoot = Path.Combine(AppRoot(), "bridge-check");
             Directory.CreateDirectory(control.RepoRoot);
             // Spec 7.3: Custom API = Approval for bridge runs, so the check's approve-*.cs scripts ask, answered by their file name.
@@ -2856,6 +3398,8 @@ public class Hello : IScript
         // agentpaths: the Settings window looks for the agent CLI in XrmRun.dll's folder (Plugins\), not the private folder (the agent
         // CLI case FAILS).
         internal static bool BreakAgentPaths => Active && BreakMode == "agentpaths";
+        // downloadmark: the download mark the self-test script put on the cli folder's files stays (the agent CLI case FAILS).
+        internal static bool BreakDownloadMark => Active && BreakMode == "downloadmark";
         // bridgerun: a bridge run neither prefixes its log lines with [bridge] nor shows the Steps tab (the bridge run case FAILS).
         internal static bool BreakBridgeRun => Active && BreakMode == "bridgerun";
         // publishlock: each run gets an environment of its own for the publish lock, so nothing waits (the publish lock checks FAIL).
@@ -2874,6 +3418,8 @@ public class Hello : IScript
         internal static bool BreakDeleted => Active && BreakMode == "deleted";
         // history: a run's end leaves the run history as it was, so a second run never shows (the run history case FAILS).
         internal static bool BreakHistory => Active && BreakMode == "history";
+        // historyalias: the run history lists every alias's runs, the All environments box unticked too (the per-alias case FAILS).
+        internal static bool BreakHistoryAlias => Active && BreakMode == "historyalias";
         // bridgedot: the toolbar's bridge state counts only a bridge run in the tab shown (the bridge state case FAILS).
         internal static bool BreakBridgeDot => Active && BreakMode == "bridgedot";
         // latesteps: a run's status change that comes after the run's end still shows, and the end leaves the Steps tab as the last
@@ -2882,6 +3428,26 @@ public class Hello : IScript
         // agentend: the toolbar says Bridge off as soon as the switch goes off, even while a bridge run goes on, and never warns of a
         // stopped agent run (the agent run end case FAILS).
         internal static bool BreakAgentEnd => Active && BreakMode == "agentend";
+        // checks: the Steps tab shows no ctx.Expect checks, neither the count nor the list (the ctx.Expect checks case FAILS).
+        internal static bool BreakChecks => Active && BreakMode == "checks";
+        // scenarios: a scenario picked in the Params tab is dropped, so the tab stays on the file's own values (the scenarios case FAILS).
+        internal static bool BreakScenarios => Active && BreakMode == "scenarios";
+        // logorder: a run's end adds its lines without first showing the run's lines still on their way, so with the post held back
+        // the compile errors come above the run header (the log order case FAILS).
+        internal static bool BreakLogOrder => Active && BreakMode == "logorder";
+        // slowclick: the side pane's tab switch handler sleeps 200 ms, so its warm time is over 100 ms (the uiclicks scenario FAILS).
+        internal static bool BreakSlowClick => Active && BreakMode == "slowclick";
+        // sidelayout: a side pane tab shown again lays out its panels again, as before (the uiclicks scenario's Policy tab FAILS).
+        internal static bool BreakSideLayout => Active && BreakMode == "sidelayout";
+        // settingslayout: the Settings window shown again lays out its panels again, as before.
+        internal static bool BreakSettingsLayout => Active && BreakMode == "settingslayout";
+        // firstshow: the Policy and APIs panes built at their tab's first show show no connection, not the tab's (the "Policy and APIs
+        // first show" case FAILS).
+        internal static bool BreakFirstShow => Active && BreakMode == "firstshow";
+        // noprewarm: the Policy pane isn't made ahead; its first show builds it and makes its windows.
+        internal static bool BreakNoPrewarm => Active && BreakMode == "noprewarm";
+        // panes: a script tab shown keeps the side pane and log sizes it had, not those another tab gave them (the panes case FAILS).
+        internal static bool BreakPanes => Active && BreakMode == "panes";
         // runfolder: deletes each run folder before the check.
         static readonly bool BreakRunFolder = BreakMode == "runfolder";
         // consts: strips the // @host and // @param tags from the const cases.

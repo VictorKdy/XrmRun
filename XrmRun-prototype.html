@@ -35,11 +35,24 @@ h1{font-size:32px;line-height:1.05;margin:0 0 4px;text-wrap:balance}
 .bridge{display:flex;align-items:center;gap:6px;font-size:13px}
 #pipe{display:inline-flex;align-items:center;gap:6px}#pipe a{color:var(--acc)}
 .bdot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}.bdot.off{background:#8a8d99}.bdot.on{border:1.5px solid #b8bbc6}.bwarn{color:#d97706;font-size:11px;line-height:1;flex:none}
-.app{display:grid;grid-template-columns:230px minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr) 210px;height:780px}
-.exp{grid-row:1/3;border-right:1px solid var(--line);background:var(--panel);overflow:auto;padding:10px}
-.ed{display:flex;flex-direction:column;overflow:hidden}
-.log{border-top:1px solid var(--line);overflow:auto;padding:8px 12px;font:12.5px/1.6 "JetBrains Mono",Consolas,monospace;background:var(--code)}
-.side{grid-row:1/3;grid-column:3;border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.app{--expo:230px;--sideo:340px;--logo:210px;--expw:var(--expo);--sidew:var(--sideo);--logh:var(--logo);display:grid;grid-template-columns:var(--expw) 10px minmax(0,1fr) 10px var(--sidew);grid-template-rows:minmax(0,1fr) 10px var(--logh);height:780px}
+.app.c-exp{--expw:0px}.app.c-side{--sidew:0px}.app.c-log{--logh:0px}
+.app.c-exp .exp,.app.c-side .side,.app.c-log .log{display:none}
+.exp{grid-row:1/4;grid-column:1;background:var(--panel);overflow:auto;padding:10px}
+.ed{grid-column:3;grid-row:1;display:flex;flex-direction:column;overflow:hidden}
+.log{grid-column:3;grid-row:3;overflow:auto;padding:8px 12px;font:12.5px/1.6 "JetBrains Mono",Consolas,monospace;background:var(--code)}
+.side{grid-row:1/4;grid-column:5;display:flex;flex-direction:column;overflow:hidden}
+/* Splitters (spec 10.1): drag to resize (past half the minimum folds), the chevron or Enter folds/unfolds, double-click resets. */
+.grip{background:var(--panel);touch-action:none;display:flex;align-items:center;justify-content:center}
+.grip.h{grid-column:3;grid-row:2;cursor:row-resize;border-top:1px solid var(--line)}
+.grip.v{grid-row:1/4;cursor:col-resize;flex-direction:column}
+#gExp{grid-column:2;border-right:1px solid var(--line)}#gSide{grid-column:4;border-left:1px solid var(--line)}
+.grip:hover,.grip.drag,.grip:focus-visible{background:var(--accs)}
+.grip:focus-visible{outline:none}
+.fold-btn{border:1px solid var(--line);background:var(--bg);color:var(--mute);border-radius:3px;padding:0;font-size:9px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.grip.h .fold-btn{width:34px;height:10px}.grip.v .fold-btn{width:10px;height:34px}
+.fold-btn:hover{color:var(--acc);border-color:var(--acc)}
+.dropline{position:fixed;background:var(--mute);pointer-events:none;z-index:5}
 .lbl{font-size:12px;font-weight:600;color:var(--mute);margin:12px 0 6px}
 .lbl:first-child{margin-top:0}
 .item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer;min-height:36px}
@@ -85,11 +98,16 @@ pre.code{position:absolute;inset:0;margin:0;overflow:hidden;padding:10px 0;font:
 .chip[data-on="1"]{background:var(--acc);border-color:var(--acc);color:#fff}
 .note{color:var(--mute);font-size:12.5px;margin:8px 0}
 .step{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.chk{font-size:12px;margin-top:4px}.chk summary{cursor:pointer;width:max-content}.chk div{margin-left:14px}
 .st{font-size:11px;font-weight:600;border-radius:4px;padding:2px 6px;background:var(--panel);color:var(--mute);white-space:nowrap}
 .st.Success{color:var(--ok)}.st.Running{color:var(--acc)}.st.Blocked,.st.Failed{color:var(--err)}.st.Cancelled,.st.Skipped{color:var(--warn)}
 .l-ok{color:var(--ok)}.l-err{color:var(--err)}.l-warn{color:var(--warn)}.l-mute{color:var(--mute)}.l-b{color:var(--uat)}
 .log a,.exp a{color:var(--acc)}
 .hist{font-size:12px;color:var(--mute);padding:6px 8px}
+.htab{width:100%;border-collapse:collapse;font-size:12px}.htab th,.htab td{padding:3px 4px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}.htab th{color:var(--mute);font-weight:600}
+.scn{color:var(--uat)}.mark{color:var(--uat);font-size:11.5px;margin-left:6px}.scnbox{padding:6px 0 10px;border-bottom:1px solid var(--line);margin-bottom:8px}.scnbox select{margin-left:8px}
+.split{position:relative;display:inline-flex;gap:1px}.menu{position:absolute;top:100%;left:0;z-index:5;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.15);min-width:210px;display:flex;flex-direction:column}
+.menu[hidden]{display:none}.menu button{border:0;background:none;text-align:left;padding:8px 12px;cursor:pointer;color:var(--ink)}.menu button:hover:not(:disabled){background:var(--panel)}.menu button:disabled{color:var(--mute);cursor:default}
 .dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
 .dlg.on{display:flex}
 .box{background:var(--bg);border-radius:10px;padding:20px;max-width:460px;width:100%;border-top:5px solid var(--prod);max-height:90vh;overflow:auto}
@@ -129,7 +147,7 @@ body.flow #tool{display:none}body.flow #flow{display:block}
 .xl{font:12px/1.6 "JetBrains Mono",monospace;padding:8px 12px;background:var(--code);flex:1;overflow:auto}
 @media (max-width:900px){
  .app{display:block;height:auto}
- .exp,.ed,.log,.side{display:none;border:0}
+ .exp,.ed,.log,.side{display:none;border:0}.grip{display:none}
  body[data-v=exp] .exp{display:block}body[data-v=ed] .ed,body[data-v=side] .side{display:flex}
  .ed,.side{height:70vh}.log{height:60vh}body[data-v=log] .log{display:block}
  .mnav{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
@@ -154,7 +172,7 @@ body.flow #tool{display:none}body.flow #flow{display:block}
   <button class="btn" id="bSave">Save</button>
   <button class="btn" id="bSaveAs">Save As</button>
   <button class="btn" id="bVal">Validate</button>
-  <button class="btn pri" id="bRun">Run all</button>
+  <span class="split"><button class="btn pri" id="bRun">Run</button><button class="btn pri" id="bMenu" aria-haspopup="true" aria-expanded="false" aria-label="More run options">▾</button><span class="menu" id="runMenu" role="menu" hidden></span></span>
   <button class="btn" id="bAgent" title="Simulates the agent calling xrmrun.ps1 run">Simulate agent run</button>
   <button class="btn" id="bCancel" disabled>Cancel</button>
   <span class="sp"></span>
@@ -163,6 +181,7 @@ body.flow #tool{display:none}body.flow #flow{display:block}
  <div class="mnav" id="mnav"></div>
  <div class="app">
   <aside class="exp"><div id="expTop"></div><input class="srch" id="fq" placeholder="Search scripts" aria-label="Search scripts"><div id="tree"></div><div id="hist"></div></aside>
+  <div class="grip v" id="gExp" role="separator" aria-orientation="vertical" aria-label="Resize the Explorer" tabindex="0" title="Drag to resize the Explorer. Enter folds it. Double-click resets."><button class="fold-btn" tabindex="-1" aria-label="Fold the Explorer">◀</button></div>
   <section class="ed">
    <div class="tabs" id="stabs"></div>
    <div class="envbar" id="envbar"></div>
@@ -170,7 +189,9 @@ body.flow #tool{display:none}body.flow #flow{display:block}
    <div id="mis"></div>
    <div class="codebox"><pre class="code" id="code"></pre><textarea id="ta" spellcheck="false" wrap="off" aria-label="Script editor"></textarea></div>
   </section>
+  <div class="grip h" id="gLog" role="separator" aria-orientation="horizontal" aria-label="Resize the log" tabindex="0" title="Drag to resize the log. Enter folds it. Double-click resets."><button class="fold-btn" tabindex="-1" aria-label="Fold the log">▼</button></div>
   <div class="log" id="log"></div>
+  <div class="grip v" id="gSide" role="separator" aria-orientation="vertical" aria-label="Resize the side pane" tabindex="0" title="Drag to resize the side pane. Enter folds it. Double-click resets."><button class="fold-btn" tabindex="-1" aria-label="Fold the side pane">▶</button></div>
   <aside class="side">
    <div class="tabs" id="ptabs"></div>
    <div class="pane" id="pane"></div>
@@ -250,6 +271,8 @@ const code2=`using Microsoft.Xrm.Sdk;
 using XrmRun;
 
 // Outbox -> flow -> SharePoint folder, then read the child response
+[Scenario("Outlook", "Target=Outlook", "TimeoutSec=300")]
+[Scenario("Slow flow", "TimeoutSec=600")]
 public class OutboxSharePointTest : IScript
 {
     const string ScriptName = "OutboxSharePointTest"; // @host
@@ -274,6 +297,8 @@ public class OutboxSharePointTest : IScript
     {
         var child = ctx.PollUntil(() => FindChild(ctx, OutboxId), TimeoutSec, 5);
         if (child == null) ctx.Fail("No child outbox after " + TimeoutSec + "s");
+        ctx.Expect(child["new_target"] as string == Target, "the child targets " + Target);
+        ctx.Expect(child["new_folderid"] != null, "the child has a folder id");
         ctx.Json("out/response.json", child["new_response"]);
     }
 
@@ -310,7 +335,7 @@ public class CheckSalesRoles : IScript
 }`;
 const scripts=[
  {file:'MigrateAccounts.cs',conn:'dev',code:code1,hist:[],ops:{1:[{cat:'Read',t:'RetrieveMultiple account → 1 240 rows',file:'out/accounts.csv'}],2:[{cat:'DataWrite',t:'ExecuteMultiple Update account ×200',batches:6,links:['account']}]},clean:[]},
- {file:'OutboxSharePointTest.cs',conn:'dev',code:code2,hist:[],ops:{1:[{cat:'DataWrite',t:'Create contact',links:['contact']}],2:[{cat:'DataWrite',t:'Create new_outbox (Id set by script)',links:['new_outbox']}],3:[{cat:'Read',t:'PollUntil child new_outbox',poll:3},{cat:'CustomAPI',api:'new_GenerateTemplate',t:'new_GenerateTemplate → base64 saved',file:'out/template.docx'},{cat:'Read',t:'Child response 200 · folderId 01QXK7…',file:'out/response.json'}]},clean:[{cat:'DataWrite',t:'DeleteTracked: new_outbox ×2, contact ×1'}]},
+ {file:'OutboxSharePointTest.cs',conn:'dev',code:code2,hist:[],ops:{1:[{cat:'DataWrite',t:'Create contact',links:['contact']}],2:[{cat:'DataWrite',t:'Create new_outbox (Id set by script)',links:['new_outbox']}],3:[{cat:'Read',t:'PollUntil child new_outbox',poll:3},{cat:'Read',checks:()=>[{m:'the child targets '+get('Target'),ok:get('Target')==='SharePoint'},{m:'the child has a folder id',ok:true}]},{cat:'CustomAPI',api:'new_GenerateTemplate',t:'new_GenerateTemplate → base64 saved',file:'out/template.docx'},{cat:'Read',t:'Child response 200 · folderId 01QXK7…',file:'out/response.json'}]},clean:[{cat:'DataWrite',t:'DeleteTracked: new_outbox ×2, contact ×1'}]},
  {file:'CheckSalesRoles.cs',conn:'dev',code:code3,hist:[],ops:{1:[{cat:'Read',t:'Test – Sales Rep roles: Salesperson, Basic User'},{cat:'DataWrite',t:'TryAs Test – Sales Rep · Create account → Allowed',links:['account']},{cat:'Read',t:'TryAs Test – Sales Rep · Delete account → Denied (missing prvDeleteAccount)'},{cat:'Read',t:'Test – Sales Manager roles: Sales Manager, Basic User'},{cat:'DataWrite',t:'TryAs Test – Sales Manager · Create account → Allowed',links:['account']},{cat:'DataWrite',t:'TryAs Test – Sales Manager · Delete account → Allowed'},{cat:'Read',t:'Matrix written',file:'out/security-matrix.csv'}]},clean:[{cat:'DataWrite',t:'DeleteTracked: account ×2'}]}
 ];
 const files=[['scripts/migrations/MergeDuplicateContacts.cs',-1],['scripts/migrations/MigrateAccounts.cs',0],['scripts/reports/ExportTerritoryStats.cs',-1],['scripts/security/CheckSalesRoles.cs',2],['scripts/tests/outbox/OutboxOutlookFolder.cs',-1],['scripts/tests/outbox/OutboxSharePointTest.cs',1]];
@@ -322,7 +347,12 @@ const S=()=>scripts[cur],C=id=>conns.find(c=>c.id===id);
 const CONST=/^(\s*const\s+(\w+)\s+(\w+)\s*=\s*)("[^"]*"|true|false|-?\d+)(\s*;\s*\/\/\s*@(host|param)\b(.*))$/;
 function consts(code){return code.split('\n').map((l,i)=>{const m=l.match(CONST);if(!m)return null;const at={};m[7].replace(/(\w+)=("([^"]*)"|\S+)/g,(_,k,v,q)=>{at[k]=q!==undefined?q:v});return{i,type:m[2],name:m[3],raw:m[4],kind:m[6],at}}).filter(Boolean)}
 const val=c=>c.type==='bool'?c.raw==='true':c.type==='int'?+c.raw:c.raw.slice(1,-1);
-function get(n){const c=consts(S().code).find(x=>x.name===n);return c?val(c):undefined}
+// Spec 4.6: [Scenario("Name", "Const=value", ...)] on the class; the pick (per tab, never in the file) or the series' run at work
+// sets those @param values for the run, the file keeps its own.
+function scenarios(code){const r=[];code.replace(/\[Scenario\(([^\]]*)\)\]/g,(_,a)=>{const p=[...a.matchAll(/"([^"]*)"/g)].map(m=>m[1]);if(p.length)r.push({name:p[0],v:Object.fromEntries(p.slice(1).map(x=>[x.split('=')[0],x.slice(x.indexOf('=')+1)]))})});return r}
+const scnOf=s=>scenarios(s.code).find(x=>x.name===(s.runScn!==undefined?s.runScn:s.scn));
+function ovr(c){const sc=scnOf(S());if(!sc||c.kind!=='param'||!(c.name in sc.v))return undefined;const t=sc.v[c.name];return c.type==='bool'?t==='true':c.type==='int'?+t:t}
+function get(n){const c=consts(S().code).find(x=>x.name===n);if(!c)return undefined;const o=ovr(c);return o!==undefined?o:val(c)}
 const targets=()=>{const t=String(get('TargetEnv')||'').trim();return t?[t]:[]};
 function set(n,v){const s=S(),c=consts(s.code).find(x=>x.name===n);if(!c)return;const lit=c.type==='string'?'"'+String(v).replace(/"/g,'')+'"':String(v);const L=s.code.split('\n');L[c.i]=L[c.i].replace(CONST,(m,a,b,d,e,f)=>a+lit+f);s.code=L.join('\n');chg=c.i;renderCode();renderEnv();renderPane()}
 function steps(code){const r=[];code.replace(/\[Step\((\d+),\s*"([^"]+)"\)\]/g,(_,n,t)=>{r.push({n:+n,t})});return r}
@@ -340,10 +370,19 @@ function renderEnv(){const s=S(),c=C(s.conn);$('#envbar').style.background=c.col
  $('#brg').checked=bridgeOn[s.conn];$('#pipe').innerHTML=running&&agent?'<span class="bdot" style="background:'+c.col+'"></span><a href="#" onclick="return false" title="'+(bridgeOn[s.conn]?'Shows the tab of this agent run':'Bridge turned off. This run goes on to its end; no new agent request is accepted.')+'">Agent running · '+esc(s.file)+(bridgeOn[s.conn]?'':' · bridge off')+'</a>'
   :stopped[s.conn]?'<span class="bwarn">⚠</span><a href="#" onclick="delete stopped[S().conn];renderEnv();return false" title="This agent run stopped before its end. Click to show its tab and clear this.">Agent run stopped · '+esc(stopped[s.conn])+'</a>'
   :!bridgeOn[s.conn]?'<span class="bdot off"></span>Bridge off':'<span class="bdot on"></span>Bridge on · \\\\.\\pipe\\xrmrun-'+esc(s.conn);
- $('#bAgent').disabled=!bridgeOn[s.conn]||running;$('#bRun').disabled=running;$('#bVal').disabled=running;$('#bCancel').disabled=!running;
+ $('#bAgent').disabled=!bridgeOn[s.conn]||running;$('#bRun').disabled=running;$('#bMenu').disabled=running;$('#bVal').disabled=running;$('#bCancel').disabled=!running;
  $('#bCancel').textContent=running&&cancel?'Stopping…':'Cancel';if(running&&cancel)$('#bCancel').disabled=true;for(const b of ['#bNew','#bSave','#bSaveAs'])$(b).disabled=running;$('#ta').readOnly=running;for(const sel of ['.exp','#stabs','#envbar','#pane','#brgL','#mis'])$(sel).inert=running}
 function renderExp(){const s=S();$('#expTop').innerHTML='<div class="lbl">Connections</div>'+conns.map(c=>'<button class="item'+(c.id===s.conn?' on':'')+'" data-c="'+c.id+'"><span class="dot" style="background:'+c.col+'"></span>'+esc(c.name)+'<span class="tag" style="background:'+c.col+'">'+c.tag+'</span></button>').join('')+'<div class="lbl">Scripts · repo folder</div>';
- renderTree();$('#hist').innerHTML='<div class="lbl">Run history · '+esc(s.file)+'</div>'+(s.hist.length?s.hist.map(h=>'<div class="hist"><b class="st '+h.st+'">'+h.st+'</b> '+esc(h.id)+'<br>'+esc(h.env)+' · '+h.mode+'</div>').join(''):'<div class="note">No runs yet.</div>')}
+ // Spec 10.3: once a run took a scenario, a Scenario column and a filter (All scenarios, then each one seen); Checks on the right.
+ // The runs of the tab's alias only; the All environments box (the tab's own, shown once another alias ran the script) adds the
+ // others, with an Env column: alias and tag, another tag than the tab's as a chip in its colour.
+ const tag0=conns.find(c=>c.id===s.conn).tag,others=s.hist.some(h=>h.alias!==s.conn),all=!!s.histAll,mine=s.hist.filter(h=>all||h.alias===s.conn);
+ const seen=[...new Set(mine.map(h=>h.scn||'(file values)'))],cols=mine.some(h=>h.scn),f=cols&&seen.includes(s.histF)?s.histF:'',rows=mine.filter(h=>!f||(h.scn||'(file values)')===f);
+ renderTree();$('#hist').innerHTML='<div class="lbl">Run history · '+esc(s.file)+'<span style="margin-left:8px;display:inline-flex;gap:6px;align-items:center;font-weight:400">'+(cols?'<select id="hf" aria-label="Filter by scenario"><option value="">All scenarios</option>'+seen.map(x=>'<option'+(x===f?' selected':'')+'>'+esc(x)+'</option>').join('')+'</select>':'')
+  +(others||all?'<label title="Also lists this script\'s runs on the other connections\' aliases"><input type="checkbox" id="hall"'+(all?' checked':'')+'> All environments</label>':'')+'</span></div>'
+  +(mine.length?'<table class="htab"><thead><tr><th>Status</th>'+(cols?'<th>Scenario</th>':'')+(all?'<th>Env</th>':'')+'<th>Run</th><th>Checks</th></tr></thead><tbody>'+rows.map(h=>'<tr><td><b class="st '+h.st+'">'+h.st+'</b></td>'+(cols?'<td class="scn">'+esc(h.scn||'(file values)')+'</td>':'')
+  +(all?'<td>'+esc(h.alias)+(h.tag!==tag0?' <span class="tag" style="background:'+h.col+'">'+h.tag+'</span>':' · '+h.tag)+'</td>':'')+'<td title="'+esc(h.env)+' · '+h.mode+'">…'+esc(h.id.slice(9,15))+'</td><td class="'+(h.bad?'l-err':'')+'">'+h.chk+'</td></tr>').join('')+'</tbody></table>'
+  :'<div class="note">'+(others?'No runs on this connection yet. Tick All environments to see the others.':'No runs yet.')+'</div>')}
 function renderTree(){const q=fileQ.toLowerCase();const list=files.filter(f=>f[0].split('/').pop().toLowerCase().includes(q));let prev=[],h='';
  for(const [p,i] of list){const parts=p.split('/'),dirs=parts.slice(0,-1);let k=0;while(k<prev.length&&k<dirs.length&&prev[k]===dirs[k])k++;for(let d=k;d<dirs.length;d++)h+='<div class="fold" style="padding-left:'+(8+d*12)+'px">▾ '+esc(dirs[d])+'/</div>';
   h+='<button class="item'+(i===cur?' on':'')+'" style="padding-left:'+(8+dirs.length*12)+'px" data-f="'+i+'">'+esc(parts[parts.length-1])+'</button>';prev=dirs}
@@ -351,16 +390,19 @@ function renderTree(){const q=fileQ.toLowerCase();const list=files.filter(f=>f[0
 const PT=[['params','Params'],['steps','Steps'],['policy','Policy'],['apis','APIs']];
 const lab=v=>({deny:'Deny',dry:'DryRun only',approval:'Approval',allow:'Allow',inherit:'Inherit'}[v]);
 function renderPane(){$('#ptabs').innerHTML=PT.map(([k,t])=>'<button class="tab'+(k===side?' on':'')+'" data-p="'+k+'">'+t+'</button>').join('');const p=$('#pane');
- if(side==='params'){const cs=consts(S().code);const ctl=c=>{const v=val(c),a=c.at,id='p_'+c.name;
-  if(c.type==='bool')return'<label class="sw"><input type="checkbox" id="'+id+'" data-n="'+c.name+'"'+(v?' checked':'')+'><span></span></label>';
-  if(a.type==='env')return'<select id="'+id+'" data-n="'+c.name+'">'+conns.map(x=>'<option value="'+x.id+'"'+(x.id===v?' selected':'')+'>'+x.id+' · '+x.tag+'</option>').join('')+'</select>';
-  if(a.type==='user')return'<button class="btn" id="'+id+'" data-up="'+c.name+'" title="'+esc(v)+'">'+esc(uName(v))+' ▾</button>';
-  if(a.options)return'<select id="'+id+'" data-n="'+c.name+'">'+a.options.split('|').map(x=>'<option'+(x===v?' selected':'')+'>'+esc(x)+'</option>').join('')+'</select>';
-  if(c.type==='int')return'<input type="number" id="'+id+'" data-n="'+c.name+'" value="'+v+'"'+(a.min?' min="'+a.min+'"':'')+(a.max?' max="'+a.max+'"':'')+'>';
-  return'<input type="text" id="'+id+'" data-n="'+c.name+'" value="'+esc(v)+'">'};
-  const sec=k=>cs.filter(c=>c.kind===k).map(c=>'<div class="row"><label class="n" for="p_'+c.name+'">'+c.name+'</label>'+ctl(c)+'<div class="d">'+(c.at.desc?esc(c.at.desc):'')+(c.at.type==='user'&&val(c)?' · stored as '+esc(val(c))+(isG(val(c))?' <span class="l-warn">(GUID: only valid in this environment; pick again to store the email)</span>':''):'')+'</div></div>').join('');
-  p.innerHTML='<div class="lbl">Host (@host): enforced by XrmRun</div>'+sec('host')+'<div class="lbl" style="margin-top:16px">Script (@param)</div>'+sec('param')+'<p class="note">Every change rewrites the const literal in the .cs file, so the agent sees it on disk.</p>'}
- else if(side==='steps'){const st=steps(S().code),last=S().last||{};p.innerHTML=st.map(x=>'<div class="step"><span class="st '+(last[x.n]||'')+'">'+(last[x.n]||'Pending')+'</span><span style="flex:1">'+x.n+'. '+esc(x.t)+'</span><button class="btn" data-run="'+x.n+'">Run</button></div>').join('')+(/\[Cleanup\]/.test(S().code)?'<div class="step"><span class="st '+(last.c||'')+'">'+(last.c||'Pending')+'</span><span style="flex:1">Cleanup · mode '+esc(get('Cleanup'))+'</span></div>':'')+'<p class="note">Steps come from [Step] attributes. ctx.State carries values between steps, so a step can run alone later.</p>'}
+ if(side==='params'){const cs=consts(S().code);const ctl=c=>{const o=ovr(c),v=o!==undefined?o:val(c),a=c.at,id='p_'+c.name,x=o!==undefined?' disabled':'';
+  if(c.type==='bool')return'<label class="sw"><input type="checkbox" id="'+id+'" data-n="'+c.name+'"'+(v?' checked':'')+x+'><span></span></label>';
+  if(a.type==='env')return'<select id="'+id+'" data-n="'+c.name+'"'+x+'>'+conns.map(y=>'<option value="'+y.id+'"'+(y.id===v?' selected':'')+'>'+y.id+' · '+y.tag+'</option>').join('')+'</select>';
+  if(a.type==='user')return'<button class="btn" id="'+id+'" data-up="'+c.name+'" title="'+esc(v)+'"'+x+'>'+esc(uName(v))+' ▾</button>';
+  if(a.options)return'<select id="'+id+'" data-n="'+c.name+'"'+x+'>'+a.options.split('|').map(y=>'<option'+(y===v?' selected':'')+'>'+esc(y)+'</option>').join('')+'</select>';
+  if(c.type==='int')return'<input type="number" id="'+id+'" data-n="'+c.name+'" value="'+v+'"'+(a.min?' min="'+a.min+'"':'')+(a.max?' max="'+a.max+'"':'')+x+'>';
+  return'<input type="text" id="'+id+'" data-n="'+c.name+'" value="'+esc(v)+'"'+x+'>'};
+  const sec=k=>cs.filter(c=>c.kind===k).map(c=>'<div class="row"><label class="n" for="p_'+c.name+'">'+c.name+'</label>'+ctl(c)+(ovr(c)!==undefined?'<span class="mark">◆ scenario</span>':'')+'<div class="d">'+(c.at.desc?esc(c.at.desc):'')+(c.at.type==='user'&&val(c)?' · stored as '+esc(val(c))+(isG(val(c))?' <span class="l-warn">(GUID: only valid in this environment; pick again to store the email)</span>':''):'')+'</div></div>').join('');
+  // Spec 10.5: the Scenario dropdown of a script with scenarios; a pick the buffer no longer declares goes back to (file values).
+  const sl=scenarios(S().code),pk=scnOf(S());if(!pk)S().scn='';
+  const box=sl.length?'<div class="scnbox"><label for="scn">Scenario</label><select id="scn"><option value="">(file values)</option>'+sl.map(x=>'<option'+(pk&&x.name===pk.name?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select><div class="d">'+(pk?'Sets for this run: '+esc(Object.entries(pk.v).map(([k,w])=>k+'='+w).join(', '))+'. The file keeps its values.':'The values written in the file. Changing a control rewrites its const.')+'</div></div>':'';
+  p.innerHTML=box+'<div class="lbl">Host (@host): enforced by XrmRun</div>'+sec('host')+'<div class="lbl" style="margin-top:16px">Script (@param)</div>'+sec('param')+'<p class="note">Every change rewrites the const literal in the .cs file, so the agent sees it on disk.</p>'}
+ else if(side==='steps'){const st=steps(S().code),last=S().last||{},chk=k=>{const l=(S().chk||{})[k]||[],bad=l.some(c=>!c.ok);return l.length?'<details class="chk"'+(bad?' open':'')+'><summary class="'+(bad?'l-err':'')+'">'+l.filter(c=>c.ok).length+'/'+l.length+(l.length===1?' check':' checks')+'</summary>'+l.map(c=>'<div class="'+(c.ok?'l-ok':'l-err')+'">'+(c.ok?'✓ ':'✗ ')+esc(c.m)+'</div>').join('')+'</details>':''};const hd=scenarios(S().code).length?'<div class="note scn">Scenario: '+esc((S().runScn!==undefined?S().runScn:S().scn)||'(file values)')+'</div>':'';p.innerHTML=hd+st.map(x=>'<div class="step"><span class="st '+(last[x.n]||'')+'">'+(last[x.n]||'Pending')+'</span><span style="flex:1">'+x.n+'. '+esc(x.t)+chk(x.n)+'</span><button class="btn" data-run="'+x.n+'">Run</button></div>').join('')+(/\[Cleanup\]/.test(S().code)?'<div class="step"><span class="st '+(last.c||'')+'">'+(last.c||'Pending')+'</span><span style="flex:1">Cleanup · mode '+esc(get('Cleanup'))+chk('c')+'</span></div>':'')+'<p class="note">Steps come from [Step] attributes. ctx.State carries values between steps, so a step can run alone later.</p>'}
  else if(side==='policy'){const s=S(),c=C(s.conn),q=pol[s.conn];p.innerHTML='<div class="lbl">'+esc(c.name)+' · set here only, never by a script</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'+Object.keys(presets).map(k=>'<button class="btn" data-pre="'+k+'">'+k+'</button>').join('')+'</div><table class="grid"><thead><tr><th>Category</th><th>Manual</th><th>Bridge</th></tr></thead><tbody>'+cats.map(k=>'<tr><td>'+catL[k]+'</td><td><button class="chip" data-m="manual" data-k="'+k+'" data-v="'+q.manual[k]+'">'+lab(q.manual[k])+'</button></td><td><button class="chip" data-m="bridge" data-k="'+k+'" data-v="'+q.bridge[k]+'">'+lab(q.bridge[k])+'</button></td></tr>').join('')+'</tbody></table><p class="note">Click a cell to cycle Deny → DryRun only → Allow (bridge also: Approval). Presets apply to the Bridge column. Run logs go to repo/.xrmrun/runs.</p>'}
  else{const q=apiQ.toLowerCase(),rows=apis.filter(a=>(showMs||!a[3])&&a[0].toLowerCase().includes(q));p.innerHTML='<input class="srch" id="aq" placeholder="Search Custom APIs" aria-label="Search Custom APIs" value="'+esc(apiQ)+'"><label class="bridge" style="margin-bottom:8px"><span class="sw"><input type="checkbox" id="ms"'+(showMs?' checked':'')+'><span></span></span>Show Microsoft APIs</label><table class="grid"><thead><tr><th>Custom API</th><th>Manual</th><th>Bridge</th></tr></thead><tbody>'+(rows.map(a=>{const o=apiOv[a[0]]||{manual:'inherit',bridge:'inherit'};return'<tr><td><b>'+esc(a[0])+'</b><br><span class="note">'+a[1]+' · '+esc(a[2])+'</span></td><td><button class="chip" data-api="'+a[0]+'" data-m="manual" data-v="'+o.manual+'">'+lab(o.manual)+'</button></td><td><button class="chip" data-api="'+a[0]+'" data-m="bridge" data-v="'+o.bridge+'">'+lab(o.bridge)+'</button></td></tr>'}).join('')||'<tr><td colspan="3" class="note">No API matches.</td></tr>')+'</tbody></table><p class="note">Inherit uses the Custom API row of the policy. Loaded from the customapi table on demand.</p>';const i=$('#aq');if(document.activeElement===document.body&&apiQ){}}}
 function renderNav(){const v=document.body.dataset.v;$('#mnav').innerHTML=[['exp','Explorer'],['ed','Script'],['side','Side pane'],['log','Log']].map(([k,t])=>'<button class="tab'+(k===v?' on':'')+'" data-v="'+k+'">'+t+'</button>').join('')}
@@ -377,22 +419,28 @@ function cell(mode,op){const q=pol[S().conn][mode];if(op.api&&apiOv[op.api]&&api
 async function run(mode,only){if(running)return;const s=S(),c=C(s.conn),dry=get('DryRun')!==false,now=new Date();if(mode==='bridge'&&!s.path){out('<span class="l-b">[bridge]</span> No file on disk for '+esc(s.file)+'. Save it first: bridge runs read the file, never the editor.','l-err');return}let lastCp=null;
  const id=now.toISOString().slice(0,19).replace(/[-:]/g,'').replace('T','-')+'-'+Math.random().toString(16).slice(2,6);const name=get('ScriptName')||'script';
  running=true;agent=mode==='bridge';cancel=false;if(agent){side='steps';delete stopped[s.conn]}renderEnv();renderPane();if(innerWidth<=900){document.body.dataset.v='log';renderNav()}
- const B=agent?'<span class="l-b">[bridge]</span> ':'';s.last={};
- out('<hr style="border:0;border-top:1px solid var(--line)">');out(B+'Run '+id+' → '+fl('repo/.xrmrun/runs/'+name+'/'+id+'/'),'l-mute');
+ const B=agent?'<span class="l-b">[bridge]</span> ':'';s.last={};s.chk={};
+ const sc=scnOf(s),folder=id+(sc?'-'+sc.name.replace(/[\s\\/:*?"<>|.]/g,''):'');
+ out('<hr style="border:0;border-top:1px solid var(--line)">');out(B+'Run '+id+(sc?' · scenario '+esc(sc.name):'')+' → '+fl('repo/.xrmrun/runs/'+name+'/'+folder+'/'),'l-mute');
+ if(sc)out(B+'Scenario: '+esc(sc.name)+' · '+esc(Object.entries(sc.v).map(([k,w])=>k+'='+w).join(', ')),'scn');
  if(s.dirty)out(B+(mode==='bridge'?'Unsaved edits in XrmRun are ignored: the bridge runs the file on disk':'Running the unsaved editor buffer · copied to the run folder as script.cs'),'l-warn');
  const ra=get('RunAs');out(B+c.name+' · DryRun='+dry+(get('BypassPlugins')!==undefined?' · BypassPlugins='+get('BypassPlugins'):'')+(ra?' · RunAs='+esc(uName(ra)):''),'l-mute');
- let st='Success';const fin=()=>{out(B+'Result: <b class="'+(st==='Success'?'l-ok':st==='Blocked'||st==='Failed'?'l-err':'l-warn')+'">'+st+'</b> · '+fl('run.json'));s.hist.unshift({id,st,env:c.name,mode});if(agent&&(st==='Cancelled'||st==='TimedOut'))stopped[s.conn]=s.file;running=false;agent=false;renderEnv();renderExp();renderPane()};
+ let st='Success';const fin=()=>{out(B+'Result: <b class="'+(st==='Success'?'l-ok':st==='Blocked'||st==='Failed'?'l-err':'l-warn')+'">'+st+'</b> · '+fl('run.json'));const ck=Object.values(s.chk||{}).flat();s.hist.unshift({id:folder,st,env:c.name,alias:c.id,tag:c.tag,col:c.col,mode,scn:sc?sc.name:null,chk:ck.length?ck.filter(k=>k.ok).length+'/'+ck.length:'',bad:ck.some(k=>!k.ok)});if(agent&&(st==='Cancelled'||st==='TimedOut'))stopped[s.conn]=s.file;running=false;agent=false;renderEnv();renderExp();renderPane()};
  if(!targets().includes(s.conn)){out(B+'BLOCKED · TargetEnv "'+esc(targets().join(''))+'" ≠ connection "'+s.conn+'"','l-err');st='Blocked';return fin()}
  const list=steps(s.code).filter(x=>!only||x.n===only),writes=list.flatMap(x=>s.ops[x.n]||[]).filter(o=>o.cat!=='Read');
  if(agent&&writes.some(o=>cell('bridge',o)==='approval')){out(B+'Waiting for approval in XrmToolBox…','l-warn');if(!await ask('Agent run needs approval',s.file+' wants to run on '+c.name+'. Review the script, then confirm.')){st='Cancelled';return fin()}}
  if(!agent&&c.tag==='Prod'&&!dry&&writes.length){if(!await ask('Real writes on production','Type the environment name to continue.',c.url.split('.')[0])){st='Cancelled';return fin()}}
- const doOps=async ops=>{for(const op of ops){if(cancel){st='Cancelled';return false}const v=cell(mode,op),w=op.cat!=='Read';
+ const doOps=async(ops,key)=>{for(const op of ops){if(cancel){st='Cancelled';return false}
+  if(op.checks){const l=s.chk[key]=s.chk[key]||[];for(const k of op.checks()){await wait(200);l.push(k);out(B+'&nbsp; '+(k.ok?'✓ ':'✗ ')+esc(k.m),k.ok?'l-ok':'l-err');renderPane()}continue}
+  const v=cell(mode,op),w=op.cat!=='Read';
   if(v==='deny'||(w&&v==='dry'&&!dry)){out(B+'BLOCKED by Layer A · '+c.name+'<br>&nbsp; Request: '+esc(op.t)+' ('+catL[op.cat]+')<br>&nbsp; Rule: '+catL[op.cat]+' = '+lab(v)+' for '+mode+' runs'+(v==='dry'?'; script set DryRun=false':'')+'<br>&nbsp; Unblock: Policy › '+catL[op.cat]+' › '+(agent?'Bridge':'Manual'),'l-err');st='Blocked';return false}
   if(op.batches){for(let b=1;b<=op.batches;b++){if(cancel){out(B+'&nbsp; Stopped at checkpoint before Batch '+b+'/'+op.batches,'l-warn');st='Cancelled';return false}lastCp='Batch '+b+'/'+op.batches;await wait(420);const sim=dry||v==='dry';out(B+'&nbsp; Checkpoint · '+lastCp+' · '+(sim?'<span class="l-warn">[dry-run]</span> ':'')+esc(op.t)+(!sim&&b===1?' · '+op.links.map(e=>rec(c,e)).join(' '):''))}continue}
   if(op.poll){for(let a=1;a<=op.poll;a++){if(cancel){st='Cancelled';return false}await wait(600);out(B+'&nbsp; '+esc(op.t)+' · attempt '+a+(a<op.poll?' · not found, retry in 5s':' · found'),a<op.poll?'l-mute':'')}continue}
   await wait(450);const sim=w&&(dry||v==='dry');out(B+'&nbsp; '+(sim?'<span class="l-warn">[dry-run]</span> ':'')+esc(op.t)+(op.links&&!sim?' · '+op.links.map(e=>rec(c,e)).join(' '):'')+(op.file?' · '+fl(op.file):''))}return true};
- for(const x of list){s.last[x.n]='Running';renderPane();out(B+'Step '+x.n+' · '+esc(x.t));const ok=await doOps(s.ops[x.n]||[]);s.last[x.n]=ok?'Success':st;if(!ok){list.filter(y=>y.n>x.n).forEach(y=>s.last[y.n]='Skipped');break}}
- const cm=get('Cleanup');if(s.clean.length){if(cm==='Always'||(cm==='OnSuccess'&&st==='Success')){const doneSteps=Object.keys(s.last).filter(k=>k!=='c'&&s.last[k]==='Success');out(B+'Cleanup ('+cm+') · ctx.Run: Status='+st+' · CompletedSteps=['+doneSteps.join(',')+'] · LastCheckpoint='+(lastCp||'none'));const keep=st;st='Success';await doOps(s.clean);s.last.c=st;if(keep!=='Success')st=keep}else{out(B+'Cleanup skipped (Cleanup='+cm+')','l-mute');s.last.c='Skipped'}}
+ for(const x of list){s.last[x.n]='Running';renderPane();out(B+'Step '+x.n+' · '+esc(x.t));const ok=await doOps(s.ops[x.n]||[],x.n);
+  const all=s.chk[x.n]||[],bad=all.filter(k=>!k.ok);if(ok&&bad.length){st='Failed';out(B+'&nbsp; Step '+x.n+' · Failed · '+bad.length+' of '+all.length+' checks failed: '+esc(bad[0].m),'l-err')}
+  s.last[x.n]=ok&&!bad.length?'Success':st;if(!ok||bad.length){list.filter(y=>y.n>x.n).forEach(y=>s.last[y.n]='Skipped');break}}
+ const cm=get('Cleanup');if(s.clean.length){if(cm==='Always'||(cm==='OnSuccess'&&st==='Success')){const doneSteps=Object.keys(s.last).filter(k=>k!=='c'&&s.last[k]==='Success');out(B+'Cleanup ('+cm+') · ctx.Run: Status='+st+' · CompletedSteps=['+doneSteps.join(',')+'] · LastCheckpoint='+(lastCp||'none'));const keep=st;st='Success';await doOps(s.clean,'c');s.last.c=st;if(keep!=='Success')st=keep}else{out(B+'Cleanup skipped (Cleanup='+cm+')','l-mute');s.last.c='Skipped'}}
  fin()}
 function newScript(){let n=1;while(scripts.some(x=>x.file==='NewScript'+(n>1?n:'')+'.cs'))n++;const nm='NewScript'+(n>1?n:'');
  const code=`using Microsoft.Xrm.Sdk;
@@ -434,7 +482,7 @@ const flow=[
  {t:'The agent reads the files',f:['ide','chat'],txt:'Everything the run produced is in the repo: the run folder and the script\'s own outputs. The agent analyses them like any file and proposes a change.',tree:[F,'.xrmrun/runs/MigrateAccounts/20261130-115210-a3f9/log.txt','out/accounts.csv'],code:['   var map = new Dictionary<string,string> {','       ["EMEA"] = "Europe",','+      ["EMEA-OLD"] = "Europe",','       ["NA"] = "North America" };'],term:[['p','PS> Import-Csv out/accounts.csv | Group new_legacyregion | Select Name,Count'],['','EMEA      812'],['','NA        391'],['','EMEA-OLD   37   <- no territory mapping']],env:'dev',lock:'',log:[['l-mute','(no XrmToolBox activity)']]},
  {t:'Real run on Dev',f:['ide','chat','xtb'],txt:'The agent switches DryRun off in the file. XrmRun reloads the file and the side pane shows the new value. Dev policy allows agent data writes, so it runs. Every record in the log is a link to its form.',tree:[F],code:['- const bool DryRun = true;             // @host','+ const bool DryRun = false;            // @host'],term:[['p','PS> ./xrmrun.ps1 run '+F+' -All'],['','XRMRUN-RESULT {"status":"Success","runId":"20261130-115644-0c1e","writes":{"real":1240}}']],env:'dev',lock:'Agent run in progress · edits locked',log:[['l-b','[bridge] Run 20261130-115644-0c1e'],['','Step 2 · Update account ×1 240 · account 4ed6e461… account e028f6ad…'],['l-ok','Result: Success']]},
  {t:'Stage: the agent is blocked',f:['ide','chat','xtb'],txt:'The agent changes TargetEnv to "stage" in the file, so the CLI now connects to the Stage pipe. Stage policy says agent data writes are DryRun only, and the script can\'t change that. Exit code 3.',tree:[F],code:['- const string TargetEnv = "dev";       // @host type=env','+ const string TargetEnv = "stage";     // @host type=env'],term:[['p','PS> ./xrmrun.ps1 run '+F+' -All'],['','XRMRUN-RESULT {"status":"Blocked","layer":"A","connection":"Contoso Stage",'],['',' "rule":"DataWrite = DryRun only for bridge runs",'],['',' "request":"Update account"}']],env:'stage',lock:'',log:[['l-b','[bridge] Run 20261130-120102-77ab'],['','Step 1 · RetrieveMultiple account → 1 240 rows'],['l-err','BLOCKED by Layer A · Data write = DryRun only for bridge runs'],['l-err','Result: Blocked']]},
- {t:'You run it on Stage',f:['chat','xtb'],txt:'In XrmToolBox you switch the tab to Stage, which now matches TargetEnv, and press Run all. Manual runs on Stage allow data writes. The agent reads latest.json to confirm.',tree:[F,'.xrmrun/runs/MigrateAccounts/latest.json'],code:null,term:[['p','PS> Get-Content .xrmrun/runs/MigrateAccounts/latest.json'],['','{"status":"Success","mode":"manual","env":"stage","writes":{"real":1240}}']],env:'stage',lock:'',log:[['','Run 20261130-120530-9d02 (manual)'],['','Step 2 · Update account ×1 240 · account 91c0a2b7…'],['l-ok','Result: Success']]}
+ {t:'You run it on Stage',f:['chat','xtb'],txt:'In XrmToolBox you switch the tab to Stage, which now matches TargetEnv, and press Run. Manual runs on Stage allow data writes. The agent reads latest.json to confirm.',tree:[F,'.xrmrun/runs/MigrateAccounts/latest.json'],code:null,term:[['p','PS> Get-Content .xrmrun/runs/MigrateAccounts/latest.json'],['','{"status":"Success","mode":"manual","env":"stage","writes":{"real":1240}}']],env:'stage',lock:'',log:[['','Run 20261130-120530-9d02 (manual)'],['','Step 2 · Update account ×1 240 · account 91c0a2b7…'],['l-ok','Result: Success']]}
 ];
 const chat=[[0,'you','Accounts still use new_legacyregion. Map it to the new territory lookup. Test on Dev, then Stage.'],[1,'ag','Writing '+F+'. DryRun on, TargetEnv dev, 2 steps.'],[2,'ag','Validate failed: CS1002 at line 31. Fixed, now valid.'],[4,'ag','Dry run on Dev: 1 240 accounts. 37 use EMEA-OLD, which has no territory. Map EMEA-OLD → Europe?'],[4,'you','Yes, then run it for real on Dev.'],[5,'ag','Done on Dev: 1 240 updated, 0 errors. Links are in the XrmToolBox log.'],[6,'ag','Set TargetEnv to stage. Blocked by your policy: real writes there must be manual. The script is ready in XrmToolBox.'],[7,'you','Ran it on Stage.'],[7,'ag','Confirmed from latest.json: Stage Success, 1 240 updated.']];
 let fi=0;
@@ -450,7 +498,7 @@ function renderFlow(){const s=flow[fi];$('#fTitle').innerHTML='<span class="fnum
 function page(){const f=location.hash==='#how-it-works';document.body.classList.toggle('flow',f);$('#pgFlow').classList.toggle('pri',f);$('#pgTool').classList.toggle('pri',!f);if(f)renderFlow()}
 window.addEventListener('hashchange',page);
 
-document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t)return;const d=t.dataset;
+document.addEventListener('click',e=>{if(!e.target.closest('.split'))closeMenu();const t=e.target.closest('button,a');if(!t)return;const d=t.dataset;
  if(d.page){location.hash=d.page;return}
  if(d.fs!==undefined){fi=+d.fs;renderFlow();return}
  if(t.id==='fPrev'){fi=Math.max(0,fi-1);renderFlow();return}
@@ -470,7 +518,9 @@ document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t
  if(d.pre){pol[S().conn].bridge={...presets[d.pre]};renderPane();return}
  if(t.classList.contains('chip')){const seq=d.api?['inherit','allow','deny']:d.m==='bridge'?(d.k==='Read'?['deny','allow']:['deny','dry','approval','allow']):(d.k==='Read'?['deny','allow']:['deny','dry','allow']);const v=seq[(seq.indexOf(d.v)+1)%seq.length];if(d.api){apiOv[d.api]=apiOv[d.api]||{manual:'inherit',bridge:'inherit'};apiOv[d.api][d.m]=v}else pol[S().conn][d.m][d.k]=v;renderPane();return}
  if(t.id==='fixT'){set('TargetEnv',S().conn);return}
- if(t.id==='bRun'){run('manual');return}
+ if(t.id==='bRun'||d.act==='steps'){closeMenu();run('manual');return}
+ if(t.id==='bMenu'){const m=$('#runMenu');if(!m.hidden){closeMenu();return}const n=scenarios(S().code).length;m.innerHTML='<button role="menuitem" data-act="steps">Run all steps</button><button role="menuitem" data-act="series"'+(n?'':' disabled')+'>Run all scenarios ('+n+')</button>';m.hidden=false;t.setAttribute('aria-expanded','true');return}
+ if(d.act==='series'){closeMenu();series();return}
  if(t.id==='bAgent'){run('bridge');return}
  if(t.id==='bCancel'){if(!cancel){cancel=true;out('Cancel requested · stopping at the next safe point','l-warn');renderEnv()}return}
  if(t.id==='bNew'){newScript();return}
@@ -478,12 +528,57 @@ document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t
  if(t.id==='bSaveAs'){save(true);return}
  if(t.id==='bVal'){out('Validate '+esc(S().file)+' · compiled OK · '+consts(S().code).length+' consts · '+steps(S().code).length+' steps · no blocked APIs used','l-ok');if(innerWidth<=900){document.body.dataset.v='log';renderNav()}}});
 document.addEventListener('input',e=>{const t=e.target;if(t.id==='ta'){const s=S();s.code=t.value;if(!s.dirty){s.dirty=true;renderTabs()}renderCode(false);renderEnv();if(side==='params'||side==='steps')renderPane();return}if(t.id==='fq'){fileQ=t.value;renderTree()}else if(t.id==='aq'){apiQ=t.value;renderPane();const a=$('#aq');a.focus();a.setSelectionRange(a.value.length,a.value.length)}else if(t.id==='uq')renderUsers()});
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='tconn'){S().conn=t.value;all();return}if(t.id==='brg'){bridgeOn[S().conn]=t.checked;renderEnv();return}if(t.id==='ms'){showMs=t.checked;renderPane();return}
+function closeMenu(){$('#runMenu').hidden=true;$('#bMenu').setAttribute('aria-expanded','false')}
+// Spec 4.6, 10.1: Run all scenarios runs each one in turn; Failed goes on, Blocked or Cancelled stops; the log names the run at work
+// (in XrmRun, the status line) and sums the series up. The pick in the Params tab stays as it was.
+async function series(){if(running)return;const s=S(),list=scenarios(s.code).map(x=>x.name),res=[];$('#log').innerHTML='';side='steps';
+ for(let i=0;i<list.length;i++){s.runScn=list[i];out('<b class="scn">Scenario '+(i+1)+'/'+list.length+' · '+esc(list[i])+'</b>');await run('manual');const st=s.hist[0].st;res.push(st);if(st==='Blocked'||st==='Cancelled')break}
+ delete s.runScn;const n=k=>res.filter(r=>r===k).length,worst=res.find(r=>r==='Blocked'||r==='Cancelled')||(n('Failed')?'Failed':'Success');
+ const parts=[n('Success')&&n('Success')+' passed',n('Failed')&&n('Failed')+' failed',n('Blocked')&&n('Blocked')+' blocked',n('Cancelled')&&n('Cancelled')+' cancelled',list.length>res.length&&(list.length-res.length)+' not run'].filter(Boolean);
+ out('<b class="'+(worst==='Success'?'l-ok':'l-err')+'">'+worst+'</b> · '+list.length+' scenarios: '+parts.join(', '));renderExp();renderPane()}
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='tconn'){S().conn=t.value;all();return}if(t.id==='scn'){S().scn=t.value;renderPane();return}if(t.id==='hf'){S().histF=t.value;renderExp();return}if(t.id==='hall'){S().histAll=t.checked;renderExp();return}if(t.id==='brg'){bridgeOn[S().conn]=t.checked;renderEnv();return}if(t.id==='ms'){showMs=t.checked;renderPane();return}
  if(t.dataset.n){const c=consts(S().code).find(x=>x.name===t.dataset.n);let v=t.type==='checkbox'?t.checked:t.value;if(c.type==='int'){v=parseInt(v,10);if(isNaN(v))return;if(c.at.min)v=Math.max(+c.at.min,v);if(c.at.max)v=Math.min(+c.at.max,v)}set(c.name,v)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#udlg').classList.remove('on');if(document.body.classList.contains('flow')&&!e.target.closest('input')){if(e.key==='ArrowRight'){fi=Math.min(flow.length-1,fi+1);renderFlow()}if(e.key==='ArrowLeft'){fi=Math.max(0,fi-1);renderFlow()}}});
-out('XrmRun ready · try: edit the code, New then Save As, switch the tab to Prod, Run all then Cancel, or Simulate agent run','l-mute');
+out('XrmRun ready · try: edit the code, New then Save As, switch the tab to Prod, Run then Cancel, or Simulate agent run','l-mute');
 $('#ta').addEventListener('scroll',()=>{const p=$('#code'),t=$('#ta');p.scrollTop=t.scrollTop;p.scrollLeft=t.scrollLeft});
 all();page();
+// Splitters (spec 10.1) for the Explorer, the side pane and the log. While a splitter is dragged only a line shows where it lands;
+// the panes resize at the drop. Past half the pane's minimum it folds; dragged back out it unfolds. The chevron, Enter or Space
+// folds/unfolds (the size comes back); double-click resets the default; arrow keys move it 20 px (Shift 80). The editor keeps 300 x 120.
+{
+ const app=$('.app'),GRIP=10,MIN_W=300,MIN_H=120;
+ const PANES={
+  exp:{grip:'#gExp',v:'--expo',cls:'c-exp',x:true,sign:1,min:160,def:230,open:'◀',shut:'▶',name:'Explorer'},
+  side:{grip:'#gSide',v:'--sideo',cls:'c-side',x:true,sign:-1,min:240,def:340,open:'▶',shut:'◀',name:'side pane'},
+  log:{grip:'#gLog',v:'--logo',cls:'c-log',x:false,sign:-1,min:80,def:210,open:'▼',shut:'▲',name:'log'}};
+ const size=p=>parseInt(getComputedStyle(app).getPropertyValue(p.v))||0;
+ const folded=p=>app.classList.contains(p.cls);
+ const shown=p=>folded(p)?0:size(p);
+ const room=k=>{const p=PANES[k];if(!p.x)return app.clientHeight-GRIP-MIN_H;return app.clientWidth-2*GRIP-MIN_W-shown(PANES[k==='exp'?'side':'exp'])};
+ const fit=(k,px)=>px<PANES[k].min/2?0:Math.round(Math.max(PANES[k].min,Math.min(room(k),px)));
+ const show=k=>{const p=PANES[k],g=$(p.grip),b=g.querySelector('.fold-btn'),f=folded(p);b.textContent=f?p.shut:p.open;b.setAttribute('aria-label',(f?'Unfold the ':'Fold the ')+p.name);g.setAttribute('aria-expanded',!f)};
+ const fold=(k,on)=>{app.classList.toggle(PANES[k].cls,on);show(k)};
+ const set=(k,px)=>{const p=PANES[k],to=fit(k,px);if(!to){fold(k,true);return}app.style.setProperty(p.v,to+'px');fold(k,false)};
+ const line=document.createElement('div');line.className='dropline';line.hidden=true;document.body.appendChild(line);
+ for(const k of Object.keys(PANES)){
+  const p=PANES[k],g=$(p.grip),b=g.querySelector('.fold-btn');let start=0,s0=0,at=0,moved=false;
+  g.addEventListener('pointerdown',e=>{if(e.target===b)return;start=p.x?e.clientX:e.clientY;s0=shown(p);at=s0;moved=false;g.setPointerCapture(e.pointerId);g.classList.add('drag');e.preventDefault()});
+  g.addEventListener('pointermove',e=>{
+   if(!g.hasPointerCapture(e.pointerId))return;const d=(p.x?e.clientX:e.clientY)-start;if(Math.abs(d)>2)moved=true;if(!moved)return;
+   at=s0+p.sign*d;const r=g.getBoundingClientRect(),off=p.sign*(fit(k,at)-s0);
+   Object.assign(line.style,p.x?{left:(r.left+off+GRIP/2-1)+'px',top:r.top+'px',width:'3px',height:r.height+'px'}:{left:r.left+'px',top:(r.top+off+GRIP/2-1)+'px',width:r.width+'px',height:'3px'});line.hidden=false});
+  g.addEventListener('pointerup',e=>{if(g.hasPointerCapture(e.pointerId))g.releasePointerCapture(e.pointerId);g.classList.remove('drag');line.hidden=true;if(moved)set(k,at)});
+  g.addEventListener('dblclick',e=>{if(e.target!==b)set(k,p.def)});
+  b.addEventListener('click',e=>{e.stopPropagation();fold(k,!folded(p))});
+  g.addEventListener('keydown',e=>{
+   const grow=p.x?(p.sign>0?'ArrowRight':'ArrowLeft'):'ArrowUp',shrink=p.x?(p.sign>0?'ArrowLeft':'ArrowRight'):'ArrowDown',step=e.shiftKey?80:20,cur=shown(p);
+   if(e.key==='Enter'||e.key===' ')fold(k,!folded(p));
+   else if(e.key===grow)set(k,folded(p)?p.min:cur+step);
+   else if(e.key===shrink){if(!folded(p))set(k,cur<=p.min?0:cur-step)}
+   else return;
+   e.preventDefault()});
+  show(k)}
+}
 }
 </script>
 </body>

@@ -46,7 +46,7 @@ namespace XrmRun.Host.Tests
                 }
             };
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             var result = run.Result;
             Assert.True(result.Status == expected, result.Summary() + string.Join(" | ", result.CompileErrors));
             return result;
@@ -175,8 +175,8 @@ namespace XrmRun.Host.Tests
         ctx.DeleteTracked();", service);
 
             var ids = LoggedIds(result);
-            Assert.Equal(ids.Reverse(), DeletedIds(service));
-            Assert.Equal(ids.Reverse().Select(id => "DeleteTracked · deleted account " + id).Concat(new[] { "DeleteTracked · 3 deleted, 0 failed" }),
+            Assert.Equal(Enumerable.Reverse(ids), DeletedIds(service));
+            Assert.Equal(Enumerable.Reverse(ids).Select(id => "DeleteTracked · deleted account " + id).Concat(new[] { "DeleteTracked · 3 deleted, 0 failed" }),
                 ScriptLines(result).Where(l => l.StartsWith("DeleteTracked")));
             Assert.Equal(new[] { "Create", "Create", "Create", "Delete", "Delete", "Delete" }, result.Writes.Select(w => w.Message));
         }
@@ -308,7 +308,7 @@ namespace XrmRun.Host.Tests
             Assert.Contains("transaction refused", ScriptLines(result));
             Assert.Equal(LoggedIds(result), TrackedJson(result).Select(e => (string)e["id"]));
             // The refused transaction is one request to the service; its inner Delete is not listed on its own.
-            Assert.Equal(LoggedIds(result).Reverse(), DeletedIds(service));
+            Assert.Equal(Enumerable.Reverse(LoggedIds(result)), DeletedIds(service));
         }
 
         [Fact]

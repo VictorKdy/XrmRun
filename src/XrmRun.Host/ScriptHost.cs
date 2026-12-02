@@ -26,6 +26,32 @@ namespace XrmRun.Host
             // A bridge run follows the Bridge column, overrides and switches; a manual run the Manual ones.
             var layerA = new LayerACheck(request.Policy, request.Mode, request.ConnectionName, request.Alias, request.MessageOverrides);
             var consts = ScriptConsts.Read(request.Source, request.ScriptPath, layerA.Policy.Tag);
+            // Spec 4.6: a scenario's values go into the source that runs (the run folder's script.cs and the compiled copy), never
+            // into the file. A script whose consts or scenarios are broken ends CompileError below, whatever the scenario asked.
+            var source = request.Source;
+            ScriptScenario scenario = null;
+            string scenarioProblem = null;
+            if (request.Scenario != null && consts.Errors.Count == 0)
+            {
+                scenario = Scenarios.Find(consts.Scenarios, request.Scenario);
+                if (scenario == null) scenarioProblem = Scenarios.Unknown(request.Scenario, consts.Scenarios);
+                else
+                {
+                    // Reading the scenarios already refused any value the rewrite would; a refusal here fails the run, never throws.
+                    try
+                    {
+                        source = Scenarios.Apply(source, scenario);
+                        consts = ScriptConsts.Read(source, request.ScriptPath, layerA.Policy.Tag);
+                    }
+                    catch (InvalidOperationException refused)
+                    {
+                        source = request.Source;
+                        scenarioProblem = refused.Message;
+                    }
+                }
+            }
+            var scenarioFolder = request.Scenario == null ? null : scenario?.FolderName ?? Scenarios.FolderName(request.Scenario);
+            if (scenarioFolder?.Length == 0) scenarioFolder = null;
             // Spec 9: Layer A's run root. One that can't be used blocks the run, whose folder still goes to the default run root.
             BlockReason runRootBlocked = null;
             string runRoot;
@@ -35,7 +61,7 @@ namespace XrmRun.Host
                 runRootBlocked = new BlockReason(BlockLayer.A, unusable.Message);
                 runRoot = RepoPaths.RunRoot(request.RepoRoot, null);
             }
-            using (var folder = RunFolder.Create(request.RepoRoot, runRoot, request.ScriptPath, consts.ScriptName, request.Source, consts.Parameters))
+            using (var folder = RunFolder.Create(request.RepoRoot, runRoot, request.ScriptPath, consts.ScriptName, scenarioFolder, source, consts.Parameters))
             {
                 var lines = new List<string>();
                 var closed = false;
@@ -60,20 +86,43 @@ namespace XrmRun.Host
                     new ApprovalRequest(request.ConnectionName, request.Alias, consts.ScriptName, request.ScriptPath, asked, category, consts.DryRun, request.ApprovalTimeout));
                 // Spec 6.4: Solution requests go out one at a time per environment, across tabs and runs.
                 var publishLock = new PublishLock(request.EnvironmentKey ?? request.WebUrl, consts.ScriptName, cancel, WriteLine, request.OnWaiting);
-                var service = request.Service == null ? null
-                    : new ServiceWrapper(request.Service, consts.DryRun, consts.BypassPlugins, consts.BypassFlows, WriteLine, folder.AppendWrite, cancel, tracker, layerA, request.CustomApis, approvals, publishLock);
+                ServiceWrapper Wrap(IOrganizationService inner) =>
+                    new ServiceWrapper(inner, consts.DryRun, consts.BypassPlugins, consts.BypassFlows, WriteLine, folder.AppendWrite, cancel, tracker, layerA, request.CustomApis, approvals, publishLock);
+                var service = request.Service == null ? null : Wrap(request.Service);
+                // Spec 6.4: with no service handed over, the run opens its own once the script passed its checks, and disposes it at the end.
+                IDisposable own = null;
+                ServiceWrapper OpenOwnService()
+                {
+                    var opened = OwnServices.Open(request.OwnService, WriteLine);
+                    if (opened == null) return null;
+                    own = opened as IDisposable;
+                    return service = Wrap(opened);
+                }
                 var progress = new StepProgress(request.OnSteps, request.OnCleanup);
                 var run = new RunState(folder.RunId, request.Alias, request.Mode, consts.DryRun);
                 var files = new OutputFiles(request.RepoRoot, request.CsvSeparator);
+                IReadOnlyList<IncludedFile> includes = NoIncludes;
                 Outcome outcome;
                 try
                 {
-                    WriteLine(RunHeader.Format(folder.RunId, folder.FullPath));
+                    WriteLine(RunHeader.Format(folder.RunId, folder.FullPath, scenario?.Name ?? request.Scenario));
+                    if (scenario != null) WriteLine("Scenario: " + scenario.Name + " · " + scenario.Describe());
                     foreach (var fix in layerA.Fixes) WriteLine(fix);
-                    // An invalid const line ends the run before compiling, listed like a compile error (spec 6.1).
+                    // Spec 4.2: the included files are read fresh from disk; once all can be, the run folder keeps a copy of each.
+                    var compileErrors = consts.Errors.ToList();
+                    var included = runRootBlocked == null ? ScriptIncludes.Read(request.Source, request.ScriptsRoot ?? request.RepoRoot, request.ScriptPath, compileErrors) : NoIncludedSources;
+                    if (compileErrors.Count == 0 && included.Count > 0)
+                    {
+                        foreach (var file in included) folder.CopyIncluded(file);
+                        includes = included.Select(i => i.ToResult()).ToList();
+                        WriteLine("Included: " + string.Join(", ", included.Select(i => i.Path)));
+                    }
+                    // An invalid const or @include line ends the run before compiling, listed like a compile error (spec 6.1).
                     Func<Outcome, Outcome> cleanup = null;
                     outcome = runRootBlocked != null ? Outcome.BlockedBy(runRootBlocked)
-                        : consts.Errors.Count > 0 ? Outcome.CompileError(consts.Errors) : Execute(request, consts, layerA, service, cancel, run, progress, folder.StateFilePath, files, WriteLine, out cleanup);
+                        : compileErrors.Count > 0 ? Outcome.CompileError(compileErrors)
+                        : scenarioProblem != null ? Outcome.FailedBy(scenarioProblem)
+                        : Execute(request, source, consts, included, layerA, service, OpenOwnService, cancel, run, progress, folder.StateFilePath(request.Alias), folder.StateFilePathWithoutAlias, files, WriteLine, out cleanup);
                     if (outcome.Status == RunStatus.Blocked) WriteBlocked(outcome.Blocked, "Blocked: " + outcome.Message, WriteLine);
                     // Spec 6.7: a Cancel the script never reached a safe point for leaves the run as it ended; the log says why.
                     if (outcome.Status == RunStatus.Success && cancel.IsRequested) WriteLine(CancelTooLate);
@@ -109,6 +158,7 @@ namespace XrmRun.Host
                 {
                     // Spec 6.4: the service's CallerId goes back to the connected user, so nothing after this run runs as its user.
                     service?.EndRun();
+                    if (own != null) OwnServices.DisposeOnceFree(own, cancel);
                 }
                 cancel.End();
                 List<string> log;
@@ -118,7 +168,8 @@ namespace XrmRun.Host
                     log = lines.ToList();
                 }
                 var result = new RunResult(outcome.Status, request.Alias, outcome.Message, log, outcome.Errors, outcome.CompileErrors,
-                    timer.ElapsedMilliseconds, folder.RunId, folder.FullPath, consts.DryRun, service?.Writes ?? new WriteRecord[0], outcome.Blocked, progress.Steps, run.LastCheckpoint, progress.Cleanup, files.Files);
+                    timer.ElapsedMilliseconds, folder.RunId, folder.FullPath, consts.DryRun, service?.Writes ?? new WriteRecord[0], outcome.Blocked, progress.Steps, run.LastCheckpoint, progress.Cleanup, files.Files,
+                    includes, scenario?.Name ?? request.Scenario);
                 result.SetRunJson(folder.WriteResult(result, request.ConnectionName, layerA.Policy.Tag, run.Mode));
                 return result;
             }
@@ -134,14 +185,19 @@ namespace XrmRun.Host
             var policy = (request.Policy ?? LayerAPolicy.Defaults(EnvironmentTag.Other)).Enforced(out _);
             var consts = ScriptConsts.Read(request.Source, request.ScriptPath, policy.Tag);
             var name = consts.ScriptName;
-            if (consts.Errors.Count > 0) return ValidateResult.CompileError(request, name, consts.Errors);
-            var build = ScriptCompiler.Build(request.Source, out var compileErrors);
-            if (build == null) return ValidateResult.CompileError(request, name, compileErrors);
-            if (!build.HasScriptClass) return ValidateResult.Failed(request, name, NoScriptClass);
+            var lineErrors = consts.Errors.ToList();
+            var included = ScriptIncludes.Read(request.Source, request.ScriptsRoot ?? request.RepoRoot, request.ScriptPath, lineErrors);
+            if (lineErrors.Count > 0) return ValidateResult.CompileError(request, name, lineErrors);
+            var includes = included.Select(i => i.ToResult()).ToList();
+            var build = ScriptCompiler.Build(request.Source, included, out var compileErrors);
+            if (build == null) return ValidateResult.CompileError(request, name, compileErrors, includes);
+            // Spec 4.6: every scenario was checked with the consts; a scenario changes literals only, so the file's compile stands for all.
+            var scenarios = consts.Scenarios.Select(s => s.Name).ToList();
+            if (!build.HasScriptClass) return ValidateResult.Failed(request, name, NoScriptClass, includes).WithScenarios(scenarios);
             var steps = build.Steps.Select(s => new StepResult(s.Number, s.Title, StepStatus.Pending)).ToList();
             if (steps.Count == 0)
             {
-                if (!build.HasRunMethod) return ValidateResult.Failed(request, name, NoRunMethod);
+                if (!build.HasRunMethod) return ValidateResult.Failed(request, name, NoRunMethod, includes).WithScenarios(scenarios);
                 steps.Add(ScriptSteps.RunStep);
             }
             // The run's order: TargetEnv, the code guard (bridge), then the host consts against the Layer A switches of the mode.
@@ -150,8 +206,72 @@ namespace XrmRun.Host
                 blocked = CodeGuard.Check(build.Compilation, request.ConnectionName, request.Alias);
             if (blocked == null)
                 blocked = new LayerACheck(policy, request.Mode, request.ConnectionName, request.Alias).CheckSwitches(consts.BypassPlugins, consts.BypassFlows, consts.RunAs);
-            return blocked != null ? ValidateResult.BlockedBy(request, name, blocked) : ValidateResult.Valid(request, name, consts.All.Count, steps);
+            return (blocked != null ? ValidateResult.BlockedBy(request, name, blocked, includes) : ValidateResult.Valid(request, name, consts.All.Count, steps, includes)).WithScenarios(scenarios);
         }
+
+        /// <summary>
+        /// The source's scenarios (spec 4.6), in file order, for the Params tab's Scenario list: the valid ones only. Reads the syntax
+        /// only, like <see cref="ReadSteps"/>; validate and run report the broken ones.
+        /// </summary>
+        public static IReadOnlyList<ScriptScenario> ReadScenarios(string source) => ScriptConsts.Read(source ?? string.Empty, null, EnvironmentTag.Other).Scenarios;
+
+        /// <summary>
+        /// Runs every scenario of the script in turn (spec 4.6, ADR-0006): one full run each, with its own run folder, cleanup and
+        /// state, in file order. The file's own values are not one of them. Every scenario is checked first, with the consts, the
+        /// <c>@include</c> lines and the compile: an error there runs nothing (CompileError). A Failed run lets the series go on; a
+        /// Blocked, Cancelled or CompileError one stops it. The Prod confirmation is asked once, at the first run that needs it, and
+        /// its answer stands for the others. Never throws for a script problem.
+        /// </summary>
+        /// <param name="request">The first run's request; its <see cref="RunRequest.Scenario"/> must be null.</param>
+        /// <param name="next">
+        /// The request of each later run, made when it starts (a <see cref="RunCancel"/> serves one run, so each needs its own); its
+        /// scenario and Prod confirmation are set here. Null, or a null answer: <paramref name="request"/> with a new Cancel.
+        /// </param>
+        public static SeriesResult RunSeries(RunRequest request, Func<RunRequest> next = null)
+        {
+            if (request.Scenario != null) throw new ArgumentException("A series runs every scenario: leave the request's Scenario null.", nameof(request));
+            var validate = Validate(new ValidateRequest(request.Source, request.Mode)
+            {
+                Alias = request.Alias, ConnectionName = request.ConnectionName, Policy = request.Policy, RepoRoot = request.RepoRoot, ScriptsRoot = request.ScriptsRoot, ScriptPath = request.ScriptPath
+            });
+            SeriesResult Said(SeriesResult said)
+            {
+                foreach (var line in said.Log) request.OnLog?.Invoke(line);
+                return said;
+            }
+            if (validate.Status == ValidateStatus.CompileError) return Said(SeriesResult.CompileError(request, validate.ScriptName, validate.CompileErrors));
+            var scenarios = ScriptConsts.Read(request.Source, request.ScriptPath, EnvironmentTag.Other).Scenarios;
+            if (scenarios.Count == 0) return Said(SeriesResult.Refused(request, validate.ScriptName, NoScenarios));
+
+            // Asked once for the series: the answer typed stands for every later run that needs it.
+            var ask = request.ConfirmProd;
+            var asked = false;
+            string typed = null;
+            Func<ProdConfirmation, string> confirmOnce = ask == null ? (Func<ProdConfirmation, string>)null : confirmation =>
+            {
+                if (!asked)
+                {
+                    typed = ask(confirmation);
+                    asked = true;
+                }
+                return typed;
+            };
+
+            var runs = new List<SeriesRun>();
+            for (var i = 0; i < scenarios.Count; i++)
+            {
+                var run = i == 0 ? request : next?.Invoke() ?? request.WithCancel(new RunCancel());
+                run.Scenario = scenarios[i].Name;
+                run.ConfirmProd = confirmOnce;
+                var result = Run(run);
+                runs.Add(new SeriesRun(scenarios[i].Name, result));
+                if (ScenarioSeries.Stops(result.Status)) break;
+            }
+            return Said(SeriesResult.Ran(request, validate.ScriptName, runs));
+        }
+
+        /// <summary>Why a series of a script without scenarios runs nothing.</summary>
+        public const string NoScenarios = "This script has no scenarios.";
         /// <summary>
         /// A bridge validate (spec 6.1, 8.2): reads the script <paramref name="path"/> from disk (never an editor buffer) and
         /// validates it for the bridge, streaming its log lines through <paramref name="log"/>.
@@ -160,15 +280,19 @@ namespace XrmRun.Host
         /// <param name="policy">The connection's Layer A policy: its "Unrestricted code" switch turns the guard off.</param>
         /// <returns>The run.json-like result the bridge's result line carries; a Failed one when the file can't be read.</returns>
         public static string ValidateFile(string path, string alias, string connectionName, LayerAPolicy policy, string repoRoot, Action<string> log) =>
-            ValidateFile(path, alias, connectionName, policy, repoRoot, log, out _);
+            ValidateFile(path, alias, connectionName, policy, repoRoot, null, log, out _);
 
         /// <summary><see cref="ValidateFile(string, string, string, LayerAPolicy, string, Action{string})"/>, with the summary XrmRun's log shows.</summary>
+        /// <param name="scriptsRoot">The scripts folder the script's @include paths are relative to (spec 4.2); null for the repo root.</param>
         /// <param name="summary">The outcome in one line (<c>Valid: 1 const, 2 steps</c>), or why the file could not be read.</param>
-        public static string ValidateFile(string path, string alias, string connectionName, LayerAPolicy policy, string repoRoot, Action<string> log, out string summary)
+        public static string ValidateFile(string path, string alias, string connectionName, LayerAPolicy policy, string repoRoot, string scriptsRoot, Action<string> log, out string summary)
         {
             var source = ReadBridgeFile(path, alias, out var refusal, out summary);
             if (source == null) return refusal;
-            var result = Validate(new ValidateRequest(source, RunMode.Bridge) { Alias = alias, ConnectionName = connectionName, Policy = policy, RepoRoot = repoRoot, ScriptPath = path });
+            var result = Validate(new ValidateRequest(source, RunMode.Bridge)
+            {
+                Alias = alias, ConnectionName = connectionName, Policy = policy, RepoRoot = repoRoot, ScriptsRoot = scriptsRoot, ScriptPath = path
+            });
             foreach (var line in result.Log) log?.Invoke(line);
             summary = result.Summary;
             return result.ToJson();
@@ -193,6 +317,9 @@ namespace XrmRun.Host
                 return null;
             }
         }
+
+        static readonly IncludedFile[] NoIncludes = new IncludedFile[0];
+        static readonly IncludedSource[] NoIncludedSources = new IncludedSource[0];
 
         const string NoScriptClass = "The script has no public class that implements IScript.";
         const string NoRunMethod = "The script has no public void Run(Ctx ctx) method.";
@@ -261,6 +388,16 @@ namespace XrmRun.Host
         public static ScriptTree ReadScriptTree(string folder) => ScriptFolder.Read(folder);
 
         /// <summary>
+        /// Spec 8.3: removes the download mark (Zone.Identifier) from the files under <paramref name="cliFolder"/>, the tool's own cli
+        /// folder, so PowerShell runs the agent CLI under the snippet's -ExecutionPolicy RemoteSigned. Deletes only the mark, only
+        /// where it is. Reads the disk, so off the UI thread.
+        /// </summary>
+        public static DownloadMarkResult RemoveDownloadMarks(string cliFolder) => DownloadMark.RemoveUnder(cliFolder);
+
+        /// <summary>True when the file carries the download mark (the self-test checks the cli folder lost it).</summary>
+        public static bool HasDownloadMark(string file) => DownloadMark.Has(file);
+
+        /// <summary>
         /// The script New writes to <paramref name="path"/> (spec 10.4): the standard @host block aimed at <paramref name="targetEnv"/>
         /// (the Settings window's TargetEnv of a new script), one [Step], an empty [Cleanup]; ScriptName and the class are named after
         /// the file.
@@ -271,7 +408,21 @@ namespace XrmRun.Host
         /// Why New or Save As can't put a script at <paramref name="path"/>, or null when it can: a .cs file inside the repo folder,
         /// outside .xrmrun and .git. Reads the disk (junctions are followed).
         /// </summary>
-        public static string CheckScriptPath(string repoRoot, string path) => ScriptTemplate.Check(repoRoot, path);
+        /// <param name="mustBeNew">True for New, which never writes over a file: one that exists is refused. Save As may.</param>
+        public static string CheckScriptPath(string repoRoot, string path, bool mustBeNew = false) => ScriptTemplate.Check(repoRoot, path, mustBeNew);
+
+        /// <summary>
+        /// The file New suggests (spec 10.4): in the folder of <paramref name="shownFile"/> (the shown tab's file) when it is inside the
+        /// repo folder, else in <paramref name="scriptsFolder"/> (the repo folder when null); a name not taken there yet (NewScript.cs,
+        /// NewScript2.cs...). Reads the disk.
+        /// </summary>
+        public static string SuggestNewScriptPath(string repoRoot, string scriptsFolder, string shownFile) => ScriptTemplate.SuggestNew(repoRoot, scriptsFolder, shownFile);
+
+        /// <summary>
+        /// The file Save As suggests (spec 10.4): the tab's own <paramref name="file"/> when it is inside the repo folder, else what New
+        /// would suggest. Reads the disk.
+        /// </summary>
+        public static string SuggestSaveAsPath(string repoRoot, string scriptsFolder, string file, string shownFile) => ScriptTemplate.SuggestSaveAs(repoRoot, scriptsFolder, file, shownFile);
 
         /// <summary>
         /// The source a Save As from <paramref name="oldPath"/> (null for a buffer never saved) to <paramref name="newPath"/> writes: a
@@ -294,20 +445,29 @@ namespace XrmRun.Host
         }
 
         /// <summary>
-        /// Deletes the script's state.json (the Steps tab's Reset state, spec 10.5), so its next run starts with an empty
+        /// Deletes the script's state file (the Steps tab's Reset state, spec 10.5), so its next run starts with an empty
         /// <c>ctx.State</c>. The script is found the way a run finds it: its ScriptName const, else its file name, under the run root
-        /// of <paramref name="policy"/> (spec 9).
+        /// of <paramref name="policy"/> (spec 9). Each alias and scenario has its own state file (spec 6.3): only the one of
+        /// <paramref name="alias"/> and <paramref name="scenario"/> goes, with the file of the same scenario saved before state was kept
+        /// per alias (no run reads that one).
         /// </summary>
+        /// <param name="alias">The tab's connection alias; empty when it has none (then only the older file goes).</param>
         /// <param name="policy">The connection's Layer A policy; null for the default run root.</param>
-        /// <returns>The file deleted, or null when there was none.</returns>
+        /// <param name="scenario">The scenario whose state goes; null for the file's own values.</param>
+        /// <returns>The files deleted; empty when there was none.</returns>
         /// <exception cref="ArgumentException">The policy's run root can't be used; the message says why.</exception>
-        public static string ResetState(string repoRoot, string source, string scriptPath, LayerAPolicy policy = null)
+        public static IReadOnlyList<string> ResetState(string repoRoot, string source, string scriptPath, string alias, LayerAPolicy policy = null, string scenario = null)
         {
             var runRoot = RepoPaths.RunRoot(repoRoot, policy?.Enforced(out _).RunRoot);
-            var path = RunFolder.StatePath(runRoot, ScriptConsts.Read(source ?? string.Empty, scriptPath, EnvironmentTag.Other).ScriptName);
-            if (!File.Exists(path)) return null;
-            File.Delete(path);
-            return path;
+            var folderName = scenario == null ? null : Scenarios.FolderName(scenario);
+            if (folderName?.Length == 0) return new string[0];
+            var scriptName = ScriptConsts.Read(source ?? string.Empty, scriptPath, EnvironmentTag.Other).ScriptName;
+            var paths = new List<string>();
+            if (!string.IsNullOrWhiteSpace(alias)) paths.Add(RunFolder.StatePath(runRoot, scriptName, alias, folderName));
+            paths.Add(RunFolder.StatePathWithoutAlias(runRoot, scriptName, folderName));
+            var deleted = paths.Where(File.Exists).ToList();
+            foreach (var path in deleted) File.Delete(path);
+            return deleted;
         }
 
         /// <summary>
@@ -325,8 +485,14 @@ namespace XrmRun.Host
         /// the UI thread.
         /// </summary>
         /// <param name="policy">The connection's Layer A policy; null for the default run root.</param>
-        public static RunHistory ReadRunHistory(string repoRoot, string scriptName, LayerAPolicy policy, int limit = RunHistory.PageSize) =>
-            RunHistoryReader.Read(repoRoot, scriptName, policy, limit);
+        /// <param name="alias">
+        /// The tab's alias (spec 10.3): only the runs whose run.json names it (ignoring case) are listed, with those whose alias isn't
+        /// known (a run still going, a run.json that can't be read); <see cref="RunHistory.OtherEnvironments"/> counts the others.
+        /// Null lists every run and counts nothing.
+        /// </param>
+        /// <param name="allEnvironments">The history's All environments box: the other aliases' runs are listed too (still counted).</param>
+        public static RunHistory ReadRunHistory(string repoRoot, string scriptName, LayerAPolicy policy, int limit = RunHistory.PageSize, string alias = null, bool allEnvironments = false) =>
+            RunHistoryReader.Read(repoRoot, scriptName, policy, limit, alias, allEnvironments);
 
         /// <summary>
         /// A past run's log (spec 10.3): the last <paramref name="maxLines"/> lines of its log.txt, read while a run may still write
@@ -336,12 +502,15 @@ namespace XrmRun.Host
         public static IReadOnlyList<string> ReadRunLog(string runFolder, int maxLines, out int total) => RunHistoryReader.ReadLog(runFolder, maxLines, out total);
 
         /// <summary>Compiles the script and runs its steps.</summary>
+        /// <param name="service">The wrapper over the service handed over; null when none was.</param>
+        /// <param name="openOwnService">Opens the run's own service and wraps it (spec 6.4), when none was handed over; null when it can't.</param>
         /// <param name="cleanup">What runs the script's [Cleanup] method once the steps' outcome is logged; null when there is none to run.</param>
-        static Outcome Execute(RunRequest request, ScriptConsts consts, LayerACheck layerA, ServiceWrapper service, RunCancel cancel, RunState run, StepProgress progress, string statePath, OutputFiles files,
-            Action<string> writeLine, out Func<Outcome, Outcome> cleanup)
+        /// <param name="source">The source that runs: the request's, with the scenario's values when it names one (spec 4.6).</param>
+        static Outcome Execute(RunRequest request, string source, ScriptConsts consts, IReadOnlyList<IncludedSource> included, LayerACheck layerA, ServiceWrapper service, Func<ServiceWrapper> openOwnService,
+            RunCancel cancel, RunState run, StepProgress progress, string statePath, string stateWithoutAlias, OutputFiles files, Action<string> writeLine, out Func<Outcome, Outcome> cleanup)
         {
             cleanup = null;
-            var build = ScriptCompiler.Build(request.Source, out var compileErrors);
+            var build = ScriptCompiler.Build(source, included, out var compileErrors);
             if (build == null) return Outcome.CompileError(compileErrors);
             if (!build.HasScriptClass) return Outcome.FailedBy(NoScriptClass);
             // Spec 4.4: a script without [Step] but with Run(Ctx ctx) is one step.
@@ -363,12 +532,15 @@ namespace XrmRun.Host
             if (steps.Count == 0) steps.Add(new PlannedStep(ScriptSteps.RunStep.Number, ScriptSteps.RunStep.Title, StepMethod(type, "Run")));
             var cleanupMethod = script.CleanupMethodName == null ? null : StepMethod(type, script.CleanupMethodName);
 
-            if (request.Service == null) return Outcome.FailedBy(request.NoServiceReason);
+            if (service == null && request.OwnService == null) return Outcome.FailedBy(request.NoServiceReason);
             // Spec 6.2 step 4: after compiling, before the steps and any call the script makes.
             var blocked = TargetEnvRule.Check(consts.TargetEnv, request.Alias)
                 // Spec 7.1: a host const outside Layer A blocks the run before any call; it is never lowered.
                 ?? layerA.CheckSwitches(consts.BypassPlugins, consts.BypassFlows, consts.RunAs);
             if (blocked != null) return Outcome.BlockedBy(blocked);
+            // Spec 6.4: the run's own service, opened only for a run that passed its checks.
+            if (service == null) service = openOwnService();
+            if (service == null) return Outcome.FailedBy(request.NoServiceReason);
 
             if (request.Step is int only)
             {
@@ -401,11 +573,13 @@ namespace XrmRun.Host
             var runAsProblem = StartRunAs(impersonation, consts.RunAs, service, cancel);
             if (runAsProblem != null) return runAsProblem;
 
-            // Spec 6.3: the state is loaded before the first step and saved after each one, whatever its outcome.
+            // Spec 6.3: the state is loaded before the first step and saved after each one, whatever its outcome. It is the run's
+            // alias's own: a file written before state was kept per alias is never read (it may hold another environment's ids).
+            if (File.Exists(stateWithoutAlias)) writeLine(string.Format(OldStateFileNote, stateWithoutAlias));
             Dictionary<string, object> state;
             try { state = StateFile.Load(statePath); }
             catch (StateException unreadable) { return Outcome.FailedBy(unreadable.Message); }
-            var context = new RunContext(service, writeLine, run, state, cancel, files, request.WebUrl, impersonation);
+            var context = new RunContext(service, writeLine, run, state, cancel, files, request.WebUrl, impersonation, new CheckRecorder(progress, writeLine));
 
             // The script's code (its constructor, its steps) runs on a thread of its own, which a Force stop aborts.
             object instance = null;
@@ -579,7 +753,8 @@ namespace XrmRun.Host
 
         const string CancelTooLate = "Cancel came too late: the script had passed its last safe point and finished.";
         const string ForceStopWarning = "The script may have stopped in the middle of a write: check the records it was changing.";
-        const string DidNotStop = "The script did not stop (it was in a finally block or outside .NET). It goes on in the background until it ends; state.json was not saved.";
+        internal const string OldStateFileNote = "Not read: {0} was saved before XrmRun kept state per alias, so it may hold another environment's values. Reset state or delete the file to remove it.";
+        const string DidNotStop ="The script did not stop (it was in a finally block or outside .NET). It goes on in the background until it ends; state.json was not saved.";
         // Spec 6.7: the remaining risk of a cleanup beside a surviving script, said before it starts.
         const string BesideSurvivingScriptWarning ="Cleanup runs while the stopped script is still running: that script can send no more requests, but the two share "
             + "the script's fields and ctx.State, so state.json is not saved after the cleanup.";
@@ -591,14 +766,21 @@ namespace XrmRun.Host
         {
             // A block or a cancel the script caught still ends the run Blocked or Cancelled.
             Outcome StoppedBy() => service.Blocked != null ? Outcome.BlockedBy(service.Blocked) : cancel.Reached ? Outcome.Cancelled : null;
+            var number = step.Cleanup ? (int?)null : step.Number;
+            if (step.Cleanup) context.Checks.BeginCleanup();
+            else context.Checks.BeginStep(step.Number);
             try
             {
                 step.Method.Invoke(instance, new object[] { context });
-                return StoppedBy() ?? Outcome.Success;
+                // Spec 5: a step whose checks failed ends Failed at its end; a block or a cancel still wins.
+                var failedChecks = context.Checks.End();
+                return StoppedBy() ?? (failedChecks == null ? Outcome.Success : Outcome.Failed(failedChecks, new RunError(failedChecks, number, RunErrorType.Fail, null, step.Cleanup)));
             }
             catch (Exception thrown)
             {
-                return StoppedBy() ?? FailedByException(thrown, step.Cleanup ? (int?)null : step.Number, step.Cleanup);
+                // An exception or ctx.Fail after a failed check gives the reason; the checks stay listed.
+                context.Checks.End();
+                return StoppedBy() ?? FailedByException(thrown, number, step.Cleanup);
             }
         }
 

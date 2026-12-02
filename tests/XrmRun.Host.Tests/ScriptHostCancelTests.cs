@@ -29,7 +29,7 @@ namespace XrmRun.Host.Tests
                 Cancel = cancel,
                 OnLog = line => { if (line == "cancel now") cancel.Cancel(); }
             };
-            return Within(TimeSpan.FromSeconds(20), () => ScriptHost.Run(request));
+            return Within(TestTiming.Hung, () => ScriptHost.Run(request));
         }
 
         // A run that hangs fails the test instead of hanging the suite.
@@ -189,7 +189,7 @@ public class Report : IScript
             Assert.Contains(result.Log, l => l.Contains("may have stopped in the middle of a write"));
             Assert.Contains(File.ReadAllLines(Path.Combine(result.RunFolder, "log.txt")), l => l.Contains("may have stopped in the middle of a write"));
             Assert.Equal("Cancelled", (string)RunJson(result)["status"]);
-            Assert.Equal("6/6", (string)JObject.Parse(File.ReadAllText(Path.Combine(_repo, ".xrmrun", "runs", "Untitled", "state.json")))["batch"]);
+            Assert.Equal("6/6", (string)JObject.Parse(File.ReadAllText(Path.Combine(_repo, ".xrmrun", "runs", "Untitled", "state@dev.json")))["batch"]);
 
             var next = RunCancelledAt(TwoSteps(@"ctx.Log(""batch "", ctx.State[""batch""]);"));
             Assert.Equal(RunStatus.Success, next.Status);
@@ -201,13 +201,23 @@ public class Report : IScript
         public void Force_stop_is_not_offered_when_Cancel_stopped_the_run_and_does_nothing_before_it_is_offered()
         {
             // The delay leaves the run, stopped at its next safe point, ample time to end before Force stop would be offered (with a
-            // 100 ms delay, a busy machine could reach the offer first); the test then waits past it.
+            // 100 ms delay, a busy machine could reach the offer first); the test then waits past it. Scaled (XRMRUN_TEST_TIME_SCALE).
             var offered = false;
-            var cancel = ForceStopWhenOffered(() => offered = true, delayMs: 1500);
+            var delay = TestTiming.Scale(3000);
+            var cancel = ForceStopWhenOffered(() => offered = true, delayMs: delay);
             Assert.False(cancel.ForceStop());
 
-            var result = RunCancelledAt(TwoSteps(@"ctx.Log(""cancel now""); ctx.CheckCancel();"), cancel: cancel);
-            System.Threading.Thread.Sleep(2000);
+            var clicked = new System.Diagnostics.Stopwatch();
+            var request = new RunRequest(TestScripts.TargetingDev(TwoSteps(@"ctx.Log(""cancel now""); ctx.CheckCancel();")), _repo)
+            {
+                Alias = "dev", Service = TestTarget.Service(), Cancel = cancel,
+                OnLog = line => { if (line == "cancel now") { clicked.Start(); cancel.Cancel(); } }
+            };
+            var result = Within(TestTiming.Hung, () => ScriptHost.Run(request));
+            // The run ended before the offer was due (else Force stop's offer was right): the test is moot on so slow a machine.
+            Assert.True(clicked.ElapsedMilliseconds < delay, "The run took " + clicked.ElapsedMilliseconds + " ms to end after Cancel; set XRMRUN_TEST_TIME_SCALE.");
+            // Then waits past the moment the offer would have come.
+            System.Threading.Thread.Sleep(Math.Max(0, delay + 500 - (int)clicked.ElapsedMilliseconds));
 
             Assert.Equal(RunStatus.Cancelled, result.Status);
             Assert.False(offered);
@@ -246,7 +256,7 @@ public class Report : IScript
             Assert.True(cancel.IsScriptSurviving);
             Assert.False(ended.IsSet);
             gate.Open();
-            Assert.True(ended.Wait(TimeSpan.FromSeconds(10)), "SurvivingScriptEnded was not raised.");
+            Assert.True(ended.Wait(TestTiming.Hung), "SurvivingScriptEnded was not raised.");
             Assert.False(cancel.IsScriptSurviving);
         }
 
@@ -278,10 +288,10 @@ public class Report : IScript
                 OnSteps = steps => seen.Enqueue(string.Join(", ", steps.Select(s => s.Number + " " + s.Status)))
             };
 
-            var result = Within(TimeSpan.FromSeconds(20), () => ScriptHost.Run(request));
+            var result = Within(TestTiming.Hung, () => ScriptHost.Run(request));
             var atEnd = seen.Count;
             gate.Open(); // the finally block ends and logs "late line"
-            Assert.True(ended.Wait(TimeSpan.FromSeconds(10)), "The surviving script did not end.");
+            Assert.True(ended.Wait(TestTiming.Hung), "The surviving script did not end.");
 
             Assert.Equal(RunStatus.Cancelled, result.Status);
             Assert.Equal(atEnd, seen.Count);

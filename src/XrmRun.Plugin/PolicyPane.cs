@@ -64,9 +64,24 @@ namespace XrmRun.Plugin
         /// <summary>Why a run root can't be used, or null when it can (spec 9).</summary>
         public Func<string, string> CheckRunRoot { get; set; }
 
-        public PolicyPane()
+        // Spec 10.10: the panels being built, their layout held until LayOut. Each control added to an auto-sized panel laid out that
+        // panel and every auto-sized panel around it again.
+        readonly List<Control> _building = new List<Control>();
+
+        T Building<T>(T panel) where T : Control
+        {
+            panel.SuspendLayout();
+            _building.Add(panel);
+            return panel;
+        }
+
+        /// <summary>Builds the pane showing a connection's Layer A (the arguments of <see cref="ShowConnection"/>), held until <see cref="LayOut"/>.</summary>
+        public PolicyPane(string connection, string alias, bool aliasEditable, LayerAPolicy policy)
         {
             AutoScroll = true;
+            Building<Control>(this);
+            Building(_layout);
+            Building(_editable);
             _bold = new Font(Font, FontStyle.Bold);
             _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             _layout.Controls.Add(_header);
@@ -77,7 +92,7 @@ namespace XrmRun.Plugin
             _layout.Controls.Add(_tagNote);
 
             _editable.Controls.Add(Section("Bridge presets"));
-            var presets = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4), MaximumSize = new Size(260, 0) };
+            var presets = Building(new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4), MaximumSize = new Size(260, 0) });
             foreach (BridgePreset preset in Enum.GetValues(typeof(BridgePreset)))
             {
                 var button = new Button { Text = preset.ToString(), AutoSize = true, Margin = new Padding(2) };
@@ -135,7 +150,18 @@ namespace XrmRun.Plugin
                 CommitRunRoot();
             };
             _browse.Click += (s, e) => BrowseRunRoot();
-            ShowConnection(null, string.Empty, false, null);
+            ShowConnection(connection, alias, aliasEditable, policy);
+        }
+
+        /// <summary>
+        /// Lays the pane out, once, after it is built: it stays held until then, so a pane built for its tab's first show is laid out
+        /// once its windows exist, not before and again for each of them. Does nothing the second time.
+        /// </summary>
+        public void LayOut()
+        {
+            // Innermost first, so each panel is laid out once, then the ones around it.
+            for (var i = _building.Count - 1; i >= 0; i--) _building[i].ResumeLayout(true);
+            _building.Clear();
         }
 
         /// <summary>The alias box, as the user sees and types in it.</summary>
@@ -398,7 +424,7 @@ namespace XrmRun.Plugin
 
         Control Grid()
         {
-            var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 6, 0, 4) };
+            var grid = Building(new TableLayoutPanel { AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 6, 0, 4) });
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -423,7 +449,7 @@ namespace XrmRun.Plugin
 
         Control Switches()
         {
-            var table = new TableLayoutPanel { AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 6, 0, 4) };
+            var table = Building(new TableLayoutPanel { AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 6, 0, 4) });
             table.Controls.Add(Header("Allowed"));
             table.Controls.Add(Header("Manual"));
             table.Controls.Add(Header("Bridge"));
@@ -449,9 +475,9 @@ namespace XrmRun.Plugin
 
         static Label Caption(string text) => new Label { Text = text, AutoSize = true, Width = 40, Margin = new Padding(3, 6, 3, 3) };
 
-        static FlowLayoutPanel Line(params Control[] controls)
+        FlowLayoutPanel Line(params Control[] controls)
         {
-            var line = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            var line = Building(new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) });
             line.Controls.AddRange(controls);
             return line;
         }

@@ -37,7 +37,11 @@ The one script method marked `[Cleanup]`, run after the steps according to the `
 _Avoid_: teardown, finally
 
 **State**:
-The `ctx.State` dictionary, saved to `state.json` between steps and runs.
+The `ctx.State` dictionary, saved between steps and runs to the state file of the run's alias: `state@<alias>.json`, `state.<scenario>@<alias>.json` for a run of a scenario. A run never reads another alias's state, nor a `state.json` saved before state was kept per alias.
+
+**Template**:
+The text the toolbar's New fills a new script with: the standard host consts (ScriptName = the file name, TargetEnv = the Settings window's TargetEnv of a new script, DryRun true), one `[Step]` and an empty `[Cleanup]`, in a class named after the file. Not the **scripts csproj template** of the agent snippet.
+_Avoid_: starter script, boilerplate
 
 ## Runs
 
@@ -51,16 +55,16 @@ A run the user starts in XrmRun.
 A run requested through the bridge, normally by the agent.
 
 **Run folder**:
-The folder holding everything one run produced (`script.cs`, `params.json`, `log.txt`, `writes.json`, `tracked.json`, `run.json`): `<run root>/<ScriptName>/<runId>/`, the run root being `<repo root>/.xrmrun/runs` by default.
+The folder holding everything one run produced (`script.cs`, `included/`, `params.json`, `log.txt`, `writes.json`, `tracked.json`, `run.json`): `<run root>/<ScriptName>/<runId>/`, or `<runId>-<scenario>/` for a run of a scenario, the run root being `<repo root>/.xrmrun/runs` by default.
 
 **Run root**:
-The folder that holds every script's run folders: `<repo root>/.xrmrun/runs` by default. A Layer A setting (spec §9): the policy stores it (empty means the default); a relative one stays inside the repo, a full path may be anywhere the user chose. It also holds each script's `state.json`.
+The folder that holds every script's run folders: `<repo root>/.xrmrun/runs` by default. A Layer A setting (spec §9): the policy stores it (empty means the default); a relative one stays inside the repo, a full path may be anywhere the user chose. It also holds each script's state files.
 
 **Run id**:
 `yyyyMMdd-HHmmss-xxxx`: the run's start time in UTC and four random hex digits. Names the run folder.
 
 **Run history**:
-The runs of the shown tab's script, listed in the Explorer under the tree: its run folders under the run root of the tab's connection, newest first, each with its status, run id, alias, mode, DryRun and duration from its `run.json`. A run folder without `run.json` shows as `Unfinished`, one whose `run.json` can't be read as `Unreadable`. A click shows that **past run**'s log in the tab's log pane, under a grey band that names it.
+The runs of the shown tab's script, listed in the Explorer under the tree: its run folders under the run root of the tab's connection, newest first, each with its status, run id, alias, mode, DryRun, duration and checks (`2/3`) from its `run.json`, and its scenario once a listed run took one. It lists the runs of the tab's alias (and those whose alias isn't known yet); the **All environments** box, kept per tab, lists the other aliases' runs too, each with its alias and tag. A run folder without `run.json` shows as `Unfinished`, one whose `run.json` can't be read as `Unreadable`. A click shows that **past run**'s log in the tab's log pane, under a grey band that names it (and says when it ran on another environment).
 _Avoid_: run list, log history
 
 **Run status**:
@@ -84,6 +88,21 @@ _Avoid_: retry, spin
 **Checkpoint**:
 A label the script logs with `ctx.Checkpoint(label)` to say how far it got; the last one is `ctx.Run.LastCheckpoint` and `run.json` `lastCheckpoint`.
 
+**Check**:
+One `ctx.Expect(condition, message)` in a step or the cleanup, recorded as `✓ message` (the condition held) or `✗ message`. The step goes on; when it ends, a failed check fails it. Listed in the Steps tab (`2/3 checks`) and in `run.json` `checks`.
+_Avoid_: assertion
+
+**Included file** (or **helper file**):
+A `.cs` file of helper code (static helpers, small data types) that a script pulls in with a `// @include <path>` line at its top, the path relative to the scripts root. It has no `IScript` class, steps, cleanup, scenarios, `@host`/`@param` consts or `@include` lines of its own. Compiled with the script, checked by the code guard, copied to `included/<path>` in the run folder and listed in `run.json` `includes` with its sha256.
+_Avoid_: shared file, library, import
+
+**Scenario**:
+A named set of `@param` values declared on the script class with `[Scenario("Outlook", "Target=Outlook", "TimeoutSec=300")]` and chosen per run (`-Scenario Outlook`, or `-AllScenarios` for a series). Its values go into the copy that runs, never into the file; it never sets a `@host` const. Each scenario has its own state file and run folder name. `(file values)` is the file's own values.
+_Avoid_: profile, variant, preset, test case
+
+**Series** (of scenarios):
+One run per scenario of a script, one after another (`-AllScenarios`). `Failed` goes on; `Blocked`, `Cancelled` or `CompileError` stops it. It ends with one summary result whose status is the one that stopped it, else `Failed` if any run failed, else `Success`.
+
 **Force stop**:
 The last resort, offered 10 s after Cancel if the run hasn't stopped: XrmRun aborts the script's thread, warns that the script may have stopped in the middle of a write, and the run ends `Cancelled`.
 
@@ -93,6 +112,10 @@ A script thread a Force stop could not end (it was in a finally block or outside
 **Script tab**:
 One script open in XrmRun, with its own editor buffer, dirty marker (`● ` before its name; `▶ ` while it runs), connection, side pane, lock, log and run. A file is open in one tab per connection: opening it again shows that tab. Several tabs may run at once, one run each. A bridge run goes to the tab showing its file on the bridge's connection, else to a new tab. The **starter tab** is the unsaved `Untitled` script XrmRun shows when no file is open; untouched, it gives its place to the next file opened.
 _Avoid_: document, editor tab
+
+**Save all**:
+The first button of the **unsaved-tabs question**, asked once, listing them, when the XrmRun tool closes while script tabs hold unsaved edits: Save all saves each of them (an `Untitled` one asks where, as Save As does), Discard drops the edits. Cancel, which keeps the tool open, is offered only when XrmToolBox lets the tool cancel its close: XrmRun's own XrmToolBox tab closed, not XrmToolBox closing or closing all its tools.
+_Avoid_: save everything, save changes
 
 **Run lock**:
 While a run is in progress its tab is locked: read-only editor, Params and Policy tabs disabled; Cancel stays available. The **lock bar** above the editor says why.
@@ -214,6 +237,10 @@ _Avoid_: install folder, plugin folder
 `xrmrun.ps1`, the pipe client an agent (or a person) runs to validate or run a script through a bridge, or list the bridges. Shipped with the tool in `Plugins\XrmRun\cli\`.
 _Avoid_: client script, wrapper
 
+**Download mark**:
+The `Zone.Identifier` stream Windows adds to a file that came from the internet. Under the RemoteSigned policy PowerShell refuses a marked script, so XrmRun removes the mark from the files of its `cli\` folder once per XrmToolBox session; the agent snippet's command sets RemoteSigned for its own process only.
+_Avoid_: block, MOTW
+
 **Agent guide**:
 `docs/AGENT.md`, what a coding agent reads before writing and running scripts (spec §17). Shipped with the tool beside the agent CLI, as `Plugins\XrmRun\cli\AGENT.md`, so the copy an agent reads matches the installed version.
 
@@ -221,15 +248,23 @@ _Avoid_: client script, wrapper
 The lines the Settings window's Copy agent snippet puts on the clipboard, for a repo's `CLAUDE.md` or `AGENTS.md`: the installed path of the **agent guide**, the agent CLI's commands with its installed path, the result line and exit codes, and how to compile the scripts with `dotnet build` through the **scripts csproj template** (`XrmRun.Scripts.csproj.template`, beside the CLI). Not a script.
 
 **Agent skill**:
-The `xrmrun` skill of this repo (`skills/xrmrun/SKILL.md`), installed with the tool as `Plugins\XrmRun\cli\skills\xrmrun\SKILL.md`, which a user copies into a scripts repo (`.claude/skills/xrmrun/` for Claude Code): the loop an agent follows with a script (find the CLI, check the bridge, compile, validate, dry run, report, real run on request) and its safety rules. It quotes the agent snippet's commands and points to the agent guide for the contract.
+The `xrmrun` skill of this repo (`skills/xrmrun/SKILL.md`), installed with the tool as `Plugins\XrmRun\cli\skills\xrmrun\SKILL.md`, which a user copies into a scripts repo (`.claude/skills/xrmrun/` for Claude Code): the loop an agent follows with a script (find the CLI, check the bridge, compile, validate, dry run, report, real run on request) and its safety rules, with reference files in `references/` (installed beside it) for writing Dataverse tests and bug repros. It quotes the agent snippet's commands and points to the agent guide for the contract.
 _Avoid_: plugin, prompt
 
 **Side pane**:
 The right-hand panel of the tool window, with the tabs Params, Steps, Policy and APIs. The **Params tab** shows one control per host const and param const of the editor's script; a change there rewrites only that const's literal in the editor, and in the file at once when the editor has no unsaved edits. The **Policy tab** and the **APIs tab** are the only places Layer A changes. The Policy tab holds the connection's alias, tag, category grid, presets, switches, run root and bridge switch, each saved at once. The APIs tab lists the connection's Custom APIs and holds their overrides.
 
+**Fold**:
+To hide the Explorer, the log or the side pane down to its splitter strip, to give the editor room: by the chevron on the splitter, Enter on it, or by dragging the splitter past half the pane's minimum. Unfolding brings back the size the pane had. Sizes and fold states are the same in every tab and kept with the settings.
+_Avoid_: collapse (the Explorer's tree folders collapse), minimize, hide
+
 **Settings window**:
-The window the toolbar's Settings button opens, holding the user's XrmRun settings, global to the user and saved outside the repo at each change: **General** (repo folder, scripts folder, CSV separator, editor font size and tab width, the `TargetEnv` a new script starts with; also, install-wide, the paths of the installed agent CLI and `XrmRun.Abstractions.dll` and the agent snippet) and **SDK messages** (the default classification with the message overrides). Scripts and agents can't change it. Locked during a run.
+The window the toolbar's Settings button opens, holding the user's XrmRun settings, global to the user and saved outside the repo at each change: **General** (repo folder, scripts folder, CSV separator, editor font size and tab width, the `TargetEnv` a new script starts with, debug traces; also, install-wide, the paths of the installed agent CLI and `XrmRun.Abstractions.dll` and the agent snippet) and **SDK messages** (the default classification with the message overrides). Scripts and agents can't change it. Locked during a run.
 _Avoid_: options, preferences
+
+**Debug traces**:
+An opt-in record of where XrmRun's window spends its time, one file per session: each XrmRun UI handler of 30 ms or more, each stall of the UI thread of 100 ms or more (in which handler, or outside XrmRun), and the first use of the heavy parts, under a header naming the versions, the build, the screen scaling and the tabs open. Times and XrmRun's own action names only. Settings › General turns them on; **Copy traces** copies the session's trace for a bug report.
+_Avoid_: logs (the run log is something else), telemetry (nothing is sent anywhere)
 
 **Connection bar**:
 The band above the editor naming the tab's connection, its tag and URL, coloured after the tag runs follow (Dev blue, UAT violet, Sandbox teal, Prod red, Other grey; an unconfirmed guess counts as Other, or as Prod when Prod is the guess). Its dropdown moves the tab to another connection, or adds one. A Prod connection also gets the red **Prod banner** under it.
@@ -243,6 +278,10 @@ The bar over the editor's top edge, under the lock bar, shown while the script's
 
 **User picker**:
 The dialog behind a `type=user` const in the Params tab: it searches the connection's enabled systemusers by name, email or business unit, and writes the picked user's email (domainname) into the const. A GUID already in the const is only valid in its environment; XrmRun shows a warning and never rewrites it on its own.
+
+**Own service**:
+The service instance a run opens for itself on a real connection (spec §6.4), never the one XrmToolBox shares: a Clone of the connection's service, else a new client from a copy of the connection. Impersonation is set only on it; the run disposes it when it ends. The log names the way that worked and how long it took to open (`Own service: Clone of the connection, opened in 2.1 s`).
+_Avoid_: cloned service, private client
 
 **Service wrapper**:
 The per-run `IOrganizationService` that applies Layer A checks, DryRun, bypass parameters, CallerId and tracking before calling Dataverse.

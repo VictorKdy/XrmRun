@@ -70,14 +70,14 @@ namespace XrmRun.Host
         /// Why <paramref name="path"/> can't hold a script made by New or Save As, or null when it can: a .cs file inside the repo folder,
         /// outside the folders XrmRun keeps (as it really lands, junctions followed).
         /// </summary>
-        public static string Check(string repoRoot, string path)
+        public static string Check(string repoRoot, string path, bool mustBeNew = false)
         {
             if (string.IsNullOrEmpty(repoRoot)) return "Pick the repo folder first.";
             if (!string.Equals(Path.GetExtension(path ?? string.Empty), ".cs", StringComparison.OrdinalIgnoreCase)) return "A script file ends with .cs.";
             try
             {
                 RepoPaths.Resolve(repoRoot, Api, path, out _);
-                return null;
+                return mustBeNew && File.Exists(path) ? Path.GetFileName(path) + " already exists. Open it, or pick another name." : null;
             }
             catch (ArgumentException refused)
             {
@@ -87,6 +87,28 @@ namespace XrmRun.Host
                 return reason.Replace("repo root", "repo folder");
             }
         }
+
+        const string NewName = "NewScript";
+
+        /// <summary>
+        /// The file New suggests: in the folder of <paramref name="shownFile"/> when it is a script path inside the repo folder, else in
+        /// <paramref name="scriptsFolder"/> (the repo folder when null); NewScript.cs, else the first of NewScript2.cs, NewScript3.cs...
+        /// not taken there yet.
+        /// </summary>
+        public static string SuggestNew(string repoRoot, string scriptsFolder, string shownFile)
+        {
+            var folder = shownFile != null && Check(repoRoot, shownFile) == null ? Path.GetDirectoryName(shownFile) : scriptsFolder ?? repoRoot;
+            var path = Path.Combine(folder, NewName + ".cs");
+            for (var n = 2; File.Exists(path); n++) path = Path.Combine(folder, NewName + n + ".cs");
+            return path;
+        }
+
+        /// <summary>
+        /// The file Save As suggests: the tab's own <paramref name="file"/> when it is a script path inside the repo folder, else what
+        /// New would suggest beside <paramref name="shownFile"/>.
+        /// </summary>
+        public static string SuggestSaveAs(string repoRoot, string scriptsFolder, string file, string shownFile) =>
+            file != null && Check(repoRoot, file) == null ? file : SuggestNew(repoRoot, scriptsFolder, shownFile);
 
         /// <summary>
         /// The source after a Save As from <paramref name="oldPath"/> to <paramref name="newPath"/>: a ScriptName const that held the old file

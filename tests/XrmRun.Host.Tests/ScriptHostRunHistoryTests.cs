@@ -89,6 +89,40 @@ namespace XrmRun.Host.Tests
         }
 
         [Fact]
+        public void A_run_of_a_scenario_with_checks_lists_its_scenario_and_how_many_checks_held()
+        {
+            var source = TestScripts.TargetingDev("using XrmRun;\n[Scenario(\"Slow flow\", \"TimeoutSec=300\")]\npublic class Hello : IScript\n{\n"
+                + "    const string ScriptName = \"Hello\"; // @host\n    const int TimeoutSec = 120; // @param\n"
+                + "    public void Run(Ctx ctx) { ctx.Expect(TimeoutSec == 300, \"the scenario's timeout\"); ctx.Expect(false, \"a check that fails\"); ctx.Expect(true, \"one more\"); }\n}");
+            var withScenario = ScriptHost.Run(new RunRequest(source, _repo) { Alias = "dev", Service = TestTarget.Service(), Scenario = "Slow flow" });
+            RunHello();
+
+            var history = ScriptHost.ReadRunHistory(_repo, "Hello", null);
+
+            var scenario = history.Entries.Single(e => e.RunId == withScenario.RunId + "-Slowflow");
+            Assert.Equal("Slow flow", scenario.Scenario);
+            Assert.Equal("Slow flow", scenario.ScenarioText);
+            Assert.Equal("2/3", scenario.ChecksText);
+            Assert.True(scenario.AnyCheckFailed);
+            var plain = history.Entries.Single(e => e != scenario);
+            Assert.Null(plain.Scenario);
+            Assert.Equal("(file values)", plain.ScenarioText);
+            Assert.Equal("", plain.ChecksText);
+            Assert.False(plain.AnyCheckFailed);
+        }
+
+        [Fact]
+        public void Checks_that_all_held_are_not_in_the_error_colour()
+        {
+            RunFolder("20261130-115210-0001", "{\"v\":1,\"status\":\"Success\",\"checks\":[{\"step\":1,\"message\":\"a\",\"ok\":true},{\"step\":1,\"message\":\"b\",\"ok\":true}]}");
+
+            var entry = Assert.Single(ScriptHost.ReadRunHistory(_repo, "Hello", null).Entries);
+
+            Assert.Equal("2/2", entry.ChecksText);
+            Assert.False(entry.AnyCheckFailed);
+        }
+
+        [Fact]
         public void A_run_folder_without_run_json_is_listed_as_unfinished()
         {
             RunFolder("20261130-115210-0001", null);
@@ -188,6 +222,111 @@ namespace XrmRun.Host.Tests
 
             Assert.Equal(result.Log, lines);
             Assert.Equal(result.Log.Count, total);
+        }
+
+        // Spec 10.3 (P7-12): a tab's history lists the runs of its alias; All environments lists the others too, with their tag.
+        static string TaggedRunJson(string status, string env, string tag) =>
+            "{\"v\":1,\"status\":\"" + status + "\",\"env\":\"" + env + "\",\"tag\":\"" + tag + "\",\"mode\":\"Manual\",\"dryRun\":true,\"durationMs\":8312}";
+
+        void ThreeEnvironments()
+        {
+            RunFolder("20261130-115210-0001", TaggedRunJson("Success", "dev", "Dev"));
+            RunFolder("20261130-115211-0002", TaggedRunJson("Failed", "prod", "Prod"));
+            RunFolder("20261130-115212-0003", TaggedRunJson("Success", "DEV", "Dev"));
+            RunFolder("20261130-115213-0004", TaggedRunJson("Success", "uat", "UAT"));
+            RunFolder("20261130-115214-0005", null); // still going: its alias isn't known yet
+        }
+
+        [Fact]
+        public void A_tabs_history_lists_only_its_aliass_runs_ignoring_case_and_counts_the_others()
+        {
+            ThreeEnvironments();
+
+            var history = ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev");
+
+            Assert.Equal(new[] { "20261130-115214-0005", "20261130-115212-0003", "20261130-115210-0001" }, history.Entries.Select(e => e.RunId));
+            Assert.Equal(3, history.Total);
+            Assert.Equal(2, history.OtherEnvironments);
+            Assert.False(history.HasMore);
+        }
+
+        [Fact]
+        public void All_environments_lists_every_run_with_its_tag_and_still_counts_the_others()
+        {
+            ThreeEnvironments();
+
+            var history = ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev", allEnvironments: true);
+
+            Assert.Equal(5, history.Entries.Count);
+            Assert.Equal(5, history.Total);
+            Assert.Equal(2, history.OtherEnvironments);
+            var prod = history.Entries.Single(e => e.RunId == "20261130-115211-0002");
+            Assert.Equal("Prod", prod.Tag);
+            Assert.Equal("prod · Prod · Manual · DryRun · 8.3 s", prod.DetailsWithTag);
+            Assert.True(prod.HasOtherTag("Dev"));
+            Assert.False(history.Entries.Single(e => e.RunId == "20261130-115212-0003").HasOtherTag("Dev"));
+        }
+
+        [Fact]
+        public void A_history_without_an_alias_lists_every_run_and_counts_nothing()
+        {
+            ThreeEnvironments();
+
+            var history = ScriptHost.ReadRunHistory(_repo, "Hello", null);
+
+            Assert.Equal(5, history.Entries.Count);
+            Assert.Equal(0, history.OtherEnvironments);
+        }
+
+        [Fact]
+        public void Paging_counts_only_the_aliass_runs()
+        {
+            for (var i = 0; i < 55; i++) RunFolder("20260101-0000" + i.ToString("00") + "-" + i.ToString("x4"), TaggedRunJson("Success", "uat", "UAT"));
+            for (var i = 0; i < 3; i++) RunFolder("20260102-0000" + i.ToString("00") + "-" + i.ToString("x4"), TaggedRunJson("Success", "dev", "Dev"));
+
+            var uat = ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "uat");
+            var dev = ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev");
+
+            Assert.Equal(50, uat.Entries.Count);
+            Assert.Equal(55, uat.Total);
+            Assert.True(uat.HasMore);
+            Assert.All(uat.Entries, e => Assert.Equal("uat", e.Alias));
+            Assert.Equal(3, dev.Entries.Count);
+            Assert.Equal(55, dev.OtherEnvironments);
+        }
+
+        [Fact]
+        public void A_history_with_only_other_aliases_runs_says_so()
+        {
+            RunFolder("20261130-115210-0001", TaggedRunJson("Success", "prod", "Prod"));
+
+            var history = ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev");
+
+            Assert.Empty(history.Entries);
+            Assert.Equal(RunHistory.NoRunsHere, history.Note);
+        }
+
+        [Fact]
+        public void A_run_json_written_again_is_read_again()
+        {
+            var folder = RunFolder("20261130-115210-0001", TaggedRunJson("Success", "dev", "Dev"));
+            ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev");
+            File.WriteAllText(Path.Combine(folder, "run.json"), TaggedRunJson("Cancelled", "prod", "Prod"));
+
+            var history = ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev");
+
+            Assert.Empty(history.Entries);
+            Assert.Equal(1, history.OtherEnvironments);
+        }
+
+        [Fact]
+        public void A_real_runs_history_entry_carries_its_tag()
+        {
+            RunHello();
+
+            var entry = Assert.Single(ScriptHost.ReadRunHistory(_repo, "Hello", null, alias: "dev").Entries);
+
+            Assert.Equal("Other", entry.Tag);
         }
 
         [Fact]

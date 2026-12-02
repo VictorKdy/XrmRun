@@ -34,7 +34,7 @@ namespace XrmRun.Host.Tests
                 OnCleanup = onCleanup
             };
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             return run.Result;
         }
 
@@ -264,10 +264,11 @@ public class Outbox : IScript
             // The steps stop at once and the cleanup outlasts the delay by a second: an offer would come during the cleanup. (With a 100 ms
             // delay, a busy machine could reach the offer before the cleanup started.)
             var offered = 0;
-            var cancel = new RunCancel(TimeSpan.FromMilliseconds(1500));
+            // Scaled (XRMRUN_TEST_TIME_SCALE): on a slow machine the steps' stop alone may take over a second.
+            var cancel = new RunCancel(TimeSpan.FromMilliseconds(TestTiming.Scale(3000)));
             cancel.ForceStopAvailable += () => { offered++; cancel.ForceStop(); };
 
-            var result = Run(Script(@"ctx.Log(""cancel now""); ctx.CheckCancel();", cleanup: @"System.Threading.Thread.Sleep(2500); ctx.Log(""cleanup done"");"), cancel: cancel);
+            var result = Run(Script(@"ctx.Log(""cancel now""); ctx.CheckCancel();", cleanup: @"System.Threading.Thread.Sleep(" + TestTiming.Scale(4000) + @"); ctx.Log(""cleanup done"");"), cancel: cancel);
 
             Assert.Equal(RunStatus.Cancelled, result.Status);
             Assert.Equal(0, offered);
@@ -336,7 +337,7 @@ public class Outbox : IScript
         {
             Run(Script(@"ctx.State[""outboxId""] = ""A-1"";", cleanup: @"ctx.State.Remove(""outboxId""); ctx.State[""cleaned""] = true;"));
 
-            var state = JObject.Parse(File.ReadAllText(Path.Combine(_repo, ".xrmrun", "runs", "Untitled", "state.json")));
+            var state = JObject.Parse(File.ReadAllText(Path.Combine(_repo, ".xrmrun", "runs", "Untitled", "state@dev.json")));
             Assert.Null(state["outboxId"]);
             Assert.True((bool)state["cleaned"]);
         }

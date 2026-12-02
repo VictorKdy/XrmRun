@@ -256,7 +256,7 @@ public class Empty : IScript
 
             var run = ReadJson(Path.Combine(result.RunFolder, "run.json"));
             Assert.Equal(
-                new[] { "v", "runId", "script", "file", "env", "connection", "tag", "mode", "status", "reason", "startedUtc", "durationMs", "dryRun", "steps", "lastCheckpoint", "cleanup", "writes", "externalSends", "blocked", "errors", "compileErrors", "files", "runFolder" },
+                new[] { "v", "runId", "script", "file", "env", "connection", "tag", "mode", "scenario", "status", "reason", "startedUtc", "durationMs", "dryRun", "steps", "lastCheckpoint", "cleanup", "checks", "writes", "externalSends", "blocked", "errors", "compileErrors", "includes", "files", "runFolder" },
                 run.Properties().Select(p => p.Name));
             Assert.Equal(1, (int)run["v"]);
             Assert.Equal(result.RunId, (string)run["runId"]);

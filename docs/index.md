@@ -30,6 +30,8 @@
 - [ADR-0003](adr/0003-named-pipe-bridge-user-only.md): named-pipe bridge limited to the current Windows user, `xrmrun.ps1` as client.
 - [ADR-0004](adr/0004-debug-against-a-test-copy.md): test copy of XrmToolBox, `/overridepath` and VS Code `clr` debugging.
 - [ADR-0005](adr/0005-self-test-loop-inside-xrmtoolbox.md): automated self-test loop inside XrmToolBox as the verification method.
+- [ADR-0006](adr/0006-scenarios-override-params-in-the-compiled-copy.md): scenarios are `[Scenario]` attributes that override `@param` consts only, in the compiled copy, never in the file; safety is read from the file.
+- [ADR-0007](adr/0007-include-lines-for-shared-helpers.md): shared helpers come in through `// @include` lines, one level, guarded, copied and hashed in each run folder.
 
 ## Research
 - [docs/research/tool-library-non-assembly-files.md](research/tool-library-non-assembly-files.md): the Tool Library installs non-DLL files (a .ps1, a .template) under `Plugins`, sub-folders kept; publishing rules and installer source cited (2026-12-02).

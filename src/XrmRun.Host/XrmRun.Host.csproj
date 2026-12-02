@@ -2,12 +2,11 @@
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <RootNamespace>XrmRun.Host</RootNamespace>
-    <LangVersion>latest</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <DebugType>portable</DebugType>
-    <Version>1.2026.11.1</Version>
-    <AssemblyVersion>1.2026.11.1</AssemblyVersion>
+    <Version>1.2026.12.1</Version>
+    <AssemblyVersion>1.2026.12.1</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- The Dataverse SDK DLLs come from XrmToolBox at run time: compile against them, never copy them. -->

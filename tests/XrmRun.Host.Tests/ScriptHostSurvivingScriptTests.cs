@@ -51,16 +51,19 @@ namespace XrmRun.Host.Tests
                 OnLog = line => { if (line == "cancel now") cancel.Cancel(); }
             };
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             return run.Result;
         }
 
         static void WaitUntilTheScriptEnds(RunCancel cancel, ManualResetEventSlim ended)
         {
-            if (cancel.IsScriptSurviving) Assert.True(ended.Wait(TimeSpan.FromSeconds(20)), "The surviving script did not end.");
+            if (cancel.IsScriptSurviving) Assert.True(ended.Wait(TestTiming.Hung), "The surviving script did not end.");
         }
 
-        const string CreateTwo = @"ctx.Service.Create(new Entity(""account"") { [""name""] = ""Contoso"" }); ctx.Service.Create(new Entity(""account"") { [""name""] = ""Fabrikam"" });";
+        // The cleanup waits for the late request of the step's finally block, then deletes what the run tracked.
+        static readonly string LateDoneThenDelete = "_lateDone.Wait(" + TestTiming.Deadline + "); ctx.DeleteTracked();";
+
+        const string CreateTwo =@"ctx.Service.Create(new Entity(""account"") { [""name""] = ""Contoso"" }); ctx.Service.Create(new Entity(""account"") { [""name""] = ""Fabrikam"" });";
 
         // Step 1 creates two accounts and spins until Force stop; its finally block waits for the cleanup (so it outlasts the abort),
         // then runs <paramref name="late"/>. The cleanup tells the finally block it started, then runs <paramref name="cleanup"/>. What the late request threw is also set on the AppDomain under <paramref name="lateKey"/>, for a test that looks
@@ -85,7 +88,7 @@ public class Outbox : IScript
         try { ctx.Log(""cancel now""); while (true) n++; }
         finally
         {
-            _cleanupStarted.Wait(10000);
+            _cleanupStarted.Wait(" + TestTiming.Deadline + @");
             try { " + late + @" }
             catch (Exception e) { AppDomain.CurrentDomain.SetData(""" + lateKey + @""", e.GetType().Name); ctx.Log(""late request: "" + e.GetType().Name); }
             _lateDone.Set();
@@ -135,7 +138,7 @@ public class Outbox : IScript
             var ended = new ManualResetEventSlim();
             cancel.SurvivingScriptEnded += ended.Set;
 
-            var result = Run(Script(late: LateCreate, cleanup: "_lateDone.Wait(10000); ctx.DeleteTracked();"), service, cancel);
+            var result = Run(Script(late: LateCreate, cleanup: LateDoneThenDelete), service, cancel);
 
             Assert.Equal(StepStatus.Success, result.Cleanup.Status);
             Assert.Contains(result.Log, l => l.StartsWith("Refused Create account from the stopped script"));
@@ -177,7 +180,7 @@ public class Outbox : IScript
             cancel.SurvivingScriptEnded += ended.Set;
 
             var result = Run(Script(late: @"ctx.As(""rep.test@contoso.com"", s => s.Create(new Entity(""account"") { [""name""] = ""Northwind"" }));",
-                cleanup: "_lateDone.Wait(10000); ctx.DeleteTracked();", runAs: "manager.test@contoso.com"), service, cancel);
+                cleanup: LateDoneThenDelete, runAs: "manager.test@contoso.com"), service, cancel);
             WaitUntilTheScriptEnds(cancel, ended);
 
             Assert.Equal(StepStatus.Success, result.Cleanup.Status);
@@ -199,7 +202,7 @@ public class Outbox : IScript
             var cancel = ForceStopWhenOffered();
             var ended = new ManualResetEventSlim();
             cancel.SurvivingScriptEnded += ended.Set;
-            var source = Script(late: LateCreate, cleanup: "_lateDone.Wait(10000); ctx.DeleteTracked();").Replace("AppDomain.CurrentDomain.SetData(\"xrmrun-test-late\", e.GetType().Name); ", "");
+            var source = Script(late: LateCreate, cleanup: LateDoneThenDelete).Replace("AppDomain.CurrentDomain.SetData(\"xrmrun-test-late\", e.GetType().Name); ", "");
 
             var result = Run(source, service, cancel, RunMode.Bridge);
             WaitUntilTheScriptEnds(cancel, ended);

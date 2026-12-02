@@ -34,7 +34,8 @@ namespace XrmRun.Host.Tests
             catch (IOException) { } // a script still ending may hold a file of its run folder for a moment
         }
 
-        static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+        // How long a test waits for what must happen: only stops a hung test (a run compiles its script first, slow on a loaded PC).
+        static readonly TimeSpan Soon = TestTiming.Hung;
         // How long a request that must not go out is watched.
         static readonly TimeSpan Briefly = TimeSpan.FromMilliseconds(300);
 
@@ -364,8 +365,8 @@ namespace XrmRun.Host.Tests
                 _arrived.Release();
                 try
                 {
-                    // At most 20 s, so a failed test leaves no thread behind.
-                    WaitHandle.WaitAny(new[] { _through.AvailableWaitHandle, _allThrough.WaitHandle }, TimeSpan.FromSeconds(20));
+                    // Bounded, so a failed test leaves no thread behind (Dispose lets every request through anyway).
+                    WaitHandle.WaitAny(new[] { _through.AvailableWaitHandle, _allThrough.WaitHandle }, TestTiming.Hung);
                     _through.Wait(0);
                     return Recorded.Execute(request);
                 }

@@ -114,6 +114,17 @@ namespace XrmRun.Host.Tests
         }
 
         [Fact]
+        public void An_existing_file_is_refused_for_New_and_accepted_for_Save_As()
+        {
+            var existing = InRepo("Taken.cs");
+            File.WriteAllText(existing, "// a script");
+
+            Assert.Equal("Taken.cs already exists. Open it, or pick another name.", ScriptHost.CheckScriptPath(_repo, existing, mustBeNew: true));
+            Assert.Null(ScriptHost.CheckScriptPath(_repo, existing));
+            Assert.Null(ScriptHost.CheckScriptPath(_repo, InRepo("Free.cs"), mustBeNew: true));
+        }
+
+        [Fact]
         public void A_file_that_is_not_cs_is_refused()
         {
             Assert.Equal("A script file ends with .cs.", ScriptHost.CheckScriptPath(_repo, InRepo("notes.txt")));
@@ -123,6 +134,39 @@ namespace XrmRun.Host.Tests
         public void No_repo_folder_is_refused()
         {
             Assert.Equal("Pick the repo folder first.", ScriptHost.CheckScriptPath(null, InRepo("New.cs")));
+        }
+
+        [Fact]
+        public void New_suggests_NewScript_beside_the_shown_file_then_the_next_free_number()
+        {
+            var shown = InRepo(@"scripts\Hello.cs");
+            Directory.CreateDirectory(InRepo("scripts"));
+
+            Assert.Equal(InRepo(@"scripts\NewScript.cs"), ScriptHost.SuggestNewScriptPath(_repo, null, shown));
+            File.WriteAllText(InRepo(@"scripts\NewScript.cs"), "");
+            File.WriteAllText(InRepo(@"scripts\NewScript2.cs"), "");
+            Assert.Equal(InRepo(@"scripts\NewScript3.cs"), ScriptHost.SuggestNewScriptPath(_repo, null, shown));
+        }
+
+        [Fact]
+        public void New_suggests_the_scripts_folder_when_the_shown_file_is_outside_the_repo_or_there_is_none()
+        {
+            var scripts = InRepo("scripts");
+            var outside = Path.Combine(Path.GetTempPath(), "XrmRunTests", "Elsewhere.cs");
+
+            Assert.Equal(Path.Combine(scripts, "NewScript.cs"), ScriptHost.SuggestNewScriptPath(_repo, scripts, outside));
+            Assert.Equal(Path.Combine(scripts, "NewScript.cs"), ScriptHost.SuggestNewScriptPath(_repo, scripts, null));
+            Assert.Equal(InRepo("NewScript.cs"), ScriptHost.SuggestNewScriptPath(_repo, null, null));
+        }
+
+        [Fact]
+        public void Save_As_suggests_the_tab_file_when_it_is_in_the_repo_else_what_New_would()
+        {
+            var own = InRepo(@"scripts\Hello.cs");
+
+            Assert.Equal(own, ScriptHost.SuggestSaveAsPath(_repo, null, own, InRepo(@"other\Shown.cs")));
+            Assert.Equal(InRepo(@"other\NewScript.cs"), ScriptHost.SuggestSaveAsPath(_repo, null, null, InRepo(@"other\Shown.cs")));
+            Assert.Equal(InRepo("NewScript.cs"), ScriptHost.SuggestSaveAsPath(_repo, null, InRepo(@".xrmrun\Copy.cs"), null));
         }
 
         [Fact]

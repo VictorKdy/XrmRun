@@ -8,19 +8,22 @@ namespace XrmRun.Core
 {
     /// <summary>
     /// One bridge request (spec 8.2, protocol v1): <c>{"v":1,"cmd":"validate"|"run","path":"&lt;full path&gt;","step":2|null,"all":true|false}</c>,
-    /// one JSON object on one line. A run with neither a step nor <c>all</c> runs every step.
+    /// one JSON object on one line. A run with neither a step nor <c>all</c> runs every step. A run may add
+    /// <c>"scenario":"&lt;name&gt;"</c> or <c>"allScenarios":true</c> (spec 4.6), never both; a client that sends neither gets the file's values.
     /// </summary>
     public sealed class BridgeRequest
     {
         /// <summary>The protocol version this XrmRun speaks.</summary>
         public const int ProtocolVersion = 1;
 
-        public BridgeRequest(BridgeCommand command, string path, int? step, bool all)
+        public BridgeRequest(BridgeCommand command, string path, int? step, bool all, string scenario = null, bool allScenarios = false)
         {
             Command = command;
             Path = path;
             Step = step;
             All = all;
+            Scenario = scenario;
+            AllScenarios = allScenarios;
         }
 
         public int Version => ProtocolVersion;
@@ -30,11 +33,16 @@ namespace XrmRun.Core
         /// <summary>The one step to run; null for every step.</summary>
         public int? Step { get; }
         public bool All { get; }
+        /// <summary>The scenario a run takes (spec 4.6); null for the file's own values.</summary>
+        public string Scenario { get; }
+        /// <summary>True for a run of every scenario in turn (spec 4.6).</summary>
+        public bool AllScenarios { get; }
 
-        /// <summary>The request as the client sends it, without the newline.</summary>
+        /// <summary>The request as the client sends it, without the newline. The scenario fields are there only when set.</summary>
         public string ToLine() =>
             "{\"v\":" + ProtocolVersion + ",\"cmd\":" + JsonText.Quote(CommandName(Command)) + ",\"path\":" + JsonText.Quote(Path)
-            + ",\"step\":" + (Step?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null") + ",\"all\":" + (All ? "true" : "false") + "}";
+            + ",\"step\":" + (Step?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null") + ",\"all\":" + (All ? "true" : "false")
+            + (Scenario == null ? "" : ",\"scenario\":" + JsonText.Quote(Scenario)) + (AllScenarios ? ",\"allScenarios\":true" : "") + "}";
 
         static string CommandName(BridgeCommand command) => command == BridgeCommand.Run ? "run" : "validate";
 
@@ -49,7 +57,9 @@ namespace XrmRun.Core
             request = null;
             error = Check(line, repoRoot, out var wire);
             if (error != null) return false;
-            request = new BridgeRequest(wire.Cmd == "run" ? BridgeCommand.Run : BridgeCommand.Validate, wire.Path, wire.Step, wire.All ?? false);
+            var run = wire.Cmd == "run";
+            // A validate checks every scenario anyway: the scenario fields are a run's only.
+            request = new BridgeRequest(run ? BridgeCommand.Run : BridgeCommand.Validate, wire.Path, wire.Step, wire.All ?? false, run ? wire.Scenario : null, run && wire.AllScenarios == true);
             return true;
         }
 
@@ -70,6 +80,11 @@ namespace XrmRun.Core
             if (pathError != null) return pathError;
             if (wire.Step < 1) return "Step " + wire.Step + " doesn't exist: steps are numbered from 1.";
             if (wire.Step != null && wire.All == true) return "The request asks for step " + wire.Step + " and for all steps. Send one of them.";
+            if (wire.Cmd == "run" && wire.Scenario != null)
+            {
+                if (wire.Scenario.Trim().Length == 0) return "The request's scenario is empty. Send a scenario's name, or leave scenario out for the file's values.";
+                if (wire.AllScenarios == true) return "The request asks for scenario \"" + wire.Scenario + "\" and for all scenarios. Send one of them.";
+            }
             return null;
         }
 
@@ -134,6 +149,8 @@ namespace XrmRun.Core
             [DataMember(Name = "path")] public string Path { get; set; }
             [DataMember(Name = "step")] public int? Step { get; set; }
             [DataMember(Name = "all")] public bool? All { get; set; }
+            [DataMember(Name = "scenario")] public string Scenario { get; set; }
+            [DataMember(Name = "allScenarios")] public bool? AllScenarios { get; set; }
         }
     }
 }

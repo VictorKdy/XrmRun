@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -69,7 +70,10 @@ public class Hello : IScript
         readonly ToolStripButton _saveAs = new ToolStripButton("Save As") { ToolTipText = "Saves the script as another file in the repo folder, and keeps working on that file." };
         // Spec 6.1, 10.1: checks the tab's script without running it; a manual validate, so the code guard stays out of it.
         readonly ToolStripButton _validate = new ToolStripButton("Validate") { ToolTipText = "Checks the script without running it: consts, compile, steps and TargetEnv. Sends nothing." };
-        readonly ToolStripButton _run = new ToolStripButton("Run");
+        // Spec 10.1: Run runs every step with the scenario picked in the Params tab; its menu adds Run all scenarios, one run each.
+        readonly ToolStripSplitButton _run = new ToolStripSplitButton("Run") { ToolTipText = "Runs every step, with the scenario picked in the Params tab." };
+        readonly ToolStripMenuItem _runAllSteps = new ToolStripMenuItem("Run all steps");
+        readonly ToolStripMenuItem _runAllScenarios = new ToolStripMenuItem("Run all scenarios") { ToolTipText = "Runs every scenario of the script, one after another." };
         // Spec 6.7, 10.1: Cancel while the tab's run is in progress; it turns into Force stop when the run hasn't stopped after the delay.
         readonly ToolStripButton _cancel = new ToolStripButton("Cancel") { Enabled = false };
         /// <summary>How long after Cancel Force stop is offered. The self-test shortens the 10 s with XRMRUN_FORCE_STOP_DELAY_MS; never read outside a self-test.</summary>
@@ -81,7 +85,13 @@ public class Hello : IScript
         // The Settings window: repo folder, CSV separator, editor, TargetEnv of a new script, message overrides.
         readonly ToolStripButton _settingsButton = new ToolStripButton(SettingsLabels.Window) { ToolTipText = "Repo and scripts folders, CSV separator, editor, SDK message classification." };
         // Spec 10.1, 10.3: the Explorer on the left, beside the script tabs: the connections and the scripts root's tree.
-        readonly ExplorerPane _explorer = new ExplorerPane { Dock = DockStyle.Left, Width = 230 };
+        readonly ExplorerPane _explorer = new ExplorerPane { Dock = DockStyle.Left, Width = PaneLayout.DefaultOf(ResizablePane.Explorer) };
+        // Spec 10.1: the Explorer's splitter, and the size and fold state of the Explorer, the side pane and the log, the same in every
+        // tab, kept with the settings. The panes' splitters share one tooltip.
+        readonly ToolTip _paneTips = new ToolTip();
+        readonly PaneSplitter _explorerSplitter;
+        PaneLayout _panes = new PaneLayout();
+        int _explorerShown = -1;
         // Spec 8.1, 10.1: the agent bridge of the tab's connection, and its state on the toolbar: a dot (a cached image, BridgeDots)
         // and the pipe name, or the bridge run in progress on the connection as a link to its tab (a menu of them for several), or
         // the warning of an agent run that stopped midway. Its switch is in the Policy tab, which a click shows otherwise. Updated
@@ -122,41 +132,162 @@ public class Hello : IScript
 
         public XrmRunControl()
         {
+            PluginIcon = ToolIcon.Tab(); // XrmToolBox puts it on the tool's tab (PluginForm.Icon)
             _connections.Add(_connection);
             Controls.Add(_tabs);
-            Controls.Add(new Splitter { Dock = DockStyle.Left, Width = 4 });
+            _explorerSplitter = new PaneSplitter(ResizablePane.Explorer, DockStyle.Left, "Explorer", _paneTips)
+            {
+                ShownSize = () => Math.Max(0, _explorerShown), DropSize = size => PaneDropSize(ResizablePane.Explorer, size)
+            };
+            _explorerSplitter.Acted += DebugTraces.Wrap<SplitterAction, int>("Explorer splitter", (action, size) => OnSplitter(ResizablePane.Explorer, action, size));
+            Controls.Add(_explorerSplitter);
             Controls.Add(_explorer);
-            _explorer.ConnectionClicked += connection => Retarget(Active, connection);
-            _explorer.ScriptClicked += OpenFromExplorer;
-            _explorer.PastRunClicked += async entry => await Active.ShowPastRunAsync(entry);
+            // Spec 10.10: each handler is timed by the debug traces when they are on (DebugTraces.Wrap: one boolean read when off).
+            _explorer.ConnectionClicked += DebugTraces.Wrap<TabConnection>("Explorer connection click", connection => Retarget(Active, connection));
+            _explorer.ScriptClicked += DebugTraces.Wrap<string>("Explorer script click", OpenFromExplorer);
+            // Spec 10.3: the history's All environments box belongs to the tab shown.
+            _explorer.AllEnvironmentsChanged += all =>
+            {
+                if (_tabs.TabCount == 0) return;
+                Active.HistoryAllEnvironments = all;
+                ShowExplorer();
+            };
+            _explorer.PastRunClicked += DebugTraces.Wrap<RunHistoryEntry>("run history click", async entry => await Active.ShowPastRunAsync(entry));
             _toolbar.Items.AddRange(new ToolStripItem[] { _new, _open, _save, _saveAs, new ToolStripSeparator(), _validate, _run, _cancel, new ToolStripSeparator(), _settingsButton, _bridgeState });
             Controls.Add(_toolbar);
             _tabs.DrawItem += DrawTabHeader;
-            _tabs.MouseUp += OnTabHeaderClick;
-            _tabs.SelectedIndexChanged += (s, e) => RefreshToolbar();
-            _bridgeState.Click += (s, e) => OnBridgeStateClick();
-            _aliasTimer.Tick += (s, e) => { _aliasTimer.Stop(); ShowConnections(); SyncBridges(); };
+            _tabs.MouseUp += DebugTraces.WrapMouse("tab header click", OnTabHeaderClick);
+            _tabs.SelectedIndexChanged += DebugTraces.Wrap("script tab switch", (s, e) => RefreshToolbar());
+            _bridgeState.Click += DebugTraces.Wrap("toolbar bridge state", (s, e) => OnBridgeStateClick());
+            _aliasTimer.Tick += DebugTraces.Wrap("alias typed, lists refreshed", (s, e) => { _aliasTimer.Stop(); ShowConnections(); SyncBridges(); });
             _settings = LoadSettings();
+            _panes = (_settings.Panes ?? new PaneLayout()).Copy();
+            // Spec 10.1: a tab shown takes the panes' sizes another tab gave them, before it shows (one layout).
+            _tabs.Selecting += (s, e) =>
+            {
+                if (!SelfTest.BreakPanes && e.TabPage?.Controls.Count > 0) ((ScriptTab)e.TabPage.Controls[0]).ShowPanes();
+            };
             // Spec 10.4: the files of the last session come back, clean, on the main connection; else the starter tab. The self-test
             // starts from the starter tab and checks the restore itself (RestoreSession).
             if (!SelfTest.Active) RestoreSession();
             if (_tabs.TabCount == 0) AddTab(StarterText());
-            _new.Click += (s, e) => NewScript();
-            _open.Click += (s, e) => OpenWithDialog();
-            _save.Click += (s, e) => Save(Active);
-            _saveAs.Click += (s, e) => SaveAs(Active);
-            _validate.Click += async (s, e) => await Active.ValidateAsync();
-            _run.Click += async (s, e) => await Active.RunAsync();
-            _cancel.Click += (s, e) => Active.CancelRun();
-            _settingsButton.Click += async (s, e) => await OpenSettingsAsync();
+            _new.Click += DebugTraces.Wrap("toolbar New", (s, e) => NewScript());
+            _open.Click += DebugTraces.Wrap("toolbar Open", (s, e) => OpenWithDialog());
+            _save.Click += DebugTraces.Wrap("toolbar Save", (s, e) => Save(Active));
+            _saveAs.Click += DebugTraces.Wrap("toolbar Save As", (s, e) => SaveAs(Active));
+            _validate.Click += DebugTraces.Wrap("toolbar Validate", async (s, e) => await Active.ValidateAsync());
+            _run.ButtonClick += DebugTraces.Wrap("toolbar Run", async (s, e) => await Active.RunAsync());
+            _run.DropDownItems.AddRange(new ToolStripItem[] { _runAllSteps, _runAllScenarios });
+            _runAllSteps.Click += DebugTraces.Wrap("Run menu Run all steps", async (s, e) => await Active.RunAsync());
+            _runAllScenarios.Click += DebugTraces.Wrap("Run menu Run all scenarios", async (s, e) => await Active.RunAllScenariosAsync());
+            // The count is the shown tab's, as its side pane last read the buffer; read when the menu opens, not at each edit.
+            _run.DropDownOpening += DebugTraces.Wrap("Run menu opening", (s, e) => ShowRunMenu());
+            _cancel.Click += DebugTraces.Wrap("toolbar Cancel", (s, e) => Active.CancelRun());
+            _settingsButton.Click += DebugTraces.Wrap("toolbar Settings", async (s, e) => await OpenSettingsAsync());
             SyncBridge(_connection);
             ShowScriptsFolder();
             RefreshToolbar();
+            DebugTraces.Apply(_settings.DebugTraces, _tabs.TabCount);
+            RemoveDownloadMarksOnce();
+            Load += (s, e) => ShowExplorerPane(layoutNow: true);
             Load += (s, e) => SelfTest.Run(this);
         }
 
+        /// <summary>The Run split button (self-test: its menu opens by code).</summary>
+        internal ToolStripSplitButton RunButton => _run;
+
         /// <summary>The Explorer (self-test).</summary>
         internal ExplorerPane Explorer => _explorer;
+
+        /// <summary>The size and fold state of the Explorer, the side pane and the log, the same in every tab (spec 10.1).</summary>
+        internal PaneLayout Panes => _panes;
+
+        /// <summary>The tooltip the panes' splitters share.</summary>
+        internal ToolTip PaneTips => _paneTips;
+
+        /// <summary>The Explorer's splitter (self-test).</summary>
+        internal PaneSplitter ExplorerSplitter => _explorerSplitter;
+
+        /// <summary>The Explorer's width as shown now, in pixels (0 folded; self-test).</summary>
+        internal int ExplorerShown => _explorerShown;
+
+        int Scaled(int pixels) => (int)Math.Round(pixels * DeviceDpi / 96.0);
+        int Unscaled(int pixels) => (int)Math.Round(pixels * 96.0 / DeviceDpi);
+
+        // The room a pane may take at 100 % scaling, the editor keeping its minimum: for the Explorer, the tool's width beside its
+        // splitter, the script tabs' frame and the shown tab's side pane; the tab tells for its own panes.
+        int RoomFor(ResizablePane pane)
+        {
+            if (pane != ResizablePane.Explorer) return Active.RoomFor(pane);
+            var tab = Active;
+            var frame = tab.Width > 0 ? _tabs.Width - tab.Width : _tabs.Width - _tabs.DisplayRectangle.Width;
+            return Unscaled(ClientSize.Width - _explorerSplitter.Width - frame - tab.SidePaneTakes) - PaneLayout.EditorMinWidth;
+        }
+
+        /// <summary>The size a pane would show if its splitter were dropped at <paramref name="size"/> pixels (0: it folds).</summary>
+        internal int PaneDropSize(ResizablePane pane, int size) => Scaled(PaneLayout.DragResult(pane, Unscaled(size), RoomFor(pane)));
+
+        /// <summary>
+        /// Spec 10.1: a splitter dragged, its chevron clicked, Enter, an arrow key or a double-click: the layout changes, the Explorer and
+        /// the tab shown follow (the other tabs when they are shown), and the layout is saved with the settings.
+        /// </summary>
+        internal void OnSplitter(ResizablePane pane, SplitterAction action, int size)
+        {
+            var room = RoomFor(pane);
+            switch (action)
+            {
+                case SplitterAction.Drag: _panes.Drag(pane, Unscaled(size), room); break;
+                case SplitterAction.Toggle: _panes.Toggle(pane); break;
+                case SplitterAction.Reset: _panes.Reset(pane); break;
+                default: _panes.Move(pane, action == SplitterAction.Grow || action == SplitterAction.GrowBig, action == SplitterAction.GrowBig || action == SplitterAction.ShrinkBig, room); break;
+            }
+            ShowPanes();
+            SavePanes();
+        }
+
+        /// <summary>Unfolds the side pane, for a click that asks to see one of its tabs (spec 10.1).</summary>
+        void UnfoldSidePane()
+        {
+            if (!_panes.IsFolded(ResizablePane.SidePane)) return;
+            _panes.Unfold(ResizablePane.SidePane);
+            ShowPanes();
+            SavePanes();
+        }
+
+        /// <summary>The Explorer, then the tab shown, take the layout's sizes.</summary>
+        internal void ShowPanes()
+        {
+            ShowExplorerPane(layoutNow: true);
+            if (_tabs.TabCount > 0) Active.ShowPanes();
+        }
+
+        void ShowExplorerPane(bool layoutNow)
+        {
+            if (_tabs.TabCount == 0) return;
+            var width = Scaled(_panes.Shown(ResizablePane.Explorer, RoomFor(ResizablePane.Explorer)));
+            if (width == _explorerShown) return;
+            SuspendLayout();
+            if (width > 0) _explorer.Width = width;
+            _explorer.Visible = width > 0;
+            _explorerSplitter.Folded = width == 0;
+            _explorerShown = width;
+            ResumeLayout(layoutNow);
+        }
+
+        // Spec 10.1: a smaller window shows the Explorer smaller (its saved width comes back when it grows).
+        protected override void OnResize(EventArgs e)
+        {
+            ShowExplorerPane(layoutNow: false); // the resize lays the tool out next, once
+            base.OnResize(e);
+        }
+
+        /// <summary>Spec 11: the layout saved on top of what another XrmRun tab may have saved since.</summary>
+        internal void SavePanes()
+        {
+            ReloadSettings();
+            _settings.Panes = _panes.Copy();
+            SaveSettings();
+        }
 
         // Spec 10.3: the Explorer shows the scripts root of the settings, under this tool's repo folder.
         void ShowScriptsFolder() => _explorer.ShowFolder(_settings.ScriptsFolder);
@@ -177,11 +308,17 @@ public class Hello : IScript
         /// <summary>The script tabs, in their order.</summary>
         internal IReadOnlyList<ScriptTab> Tabs => _tabs.TabPages.Cast<TabPage>().Select(p => (ScriptTab)p.Controls[0]).ToList();
 
+        const string FirstTabPart = "first script tab (AvalonEdit, WPF)";
+
         // A new tab on the connection (the main one when none is given), shown last; a starter tab with its text, else one that opens
         // a file next.
         ScriptTab AddTab(string starterText, TabConnection connection = null)
         {
+            // Spec 10.10: the first tab loads AvalonEdit and WPF (the editor's ElementHost).
+            var first = !DebugTraces.Used(FirstTabPart);
+            var made = Stopwatch.StartNew();
             var tab = new ScriptTab(this, connection ?? _connection, starterText);
+            if (first) DebugTraces.FirstUse(FirstTabPart, made.ElapsedMilliseconds);
             var page = new TabPage();
             page.Controls.Add(tab);
             _tabs.TabPages.Add(page);
@@ -226,6 +363,31 @@ public class Hello : IScript
             ShowExplorer();
         }
 
+        // Spec 10.1: Run all scenarios (N), off for a script without scenarios.
+        void ShowRunMenu()
+        {
+            var count = Active.ScenarioNames.Count;
+            _runAllScenarios.Text = "Run all scenarios (" + count + ")";
+            _runAllScenarios.Enabled = count > 0;
+        }
+
+        /// <summary>The Run menu's items as the user sees them once it opens: <c>Run all scenarios (3)</c>, and whether each is on (self-test).</summary>
+        internal IReadOnlyList<string> RunMenuItems
+        {
+            get
+            {
+                ShowRunMenu();
+                return _run.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text + (i.Enabled ? "" : " (off)")).ToList();
+            }
+        }
+
+        /// <summary>The Run menu's Run all scenarios, as the user's click does (self-test).</summary>
+        internal Task RunAllScenariosAsync()
+        {
+            ShowRunMenu();
+            return _runAllScenarios.Enabled && _run.Enabled ? Active.RunAllScenariosAsync() : Task.CompletedTask;
+        }
+
         // Spec 10.1, 10.3: the Explorer marks the shown tab's connection (locked while that tab runs) and its script.
         void ShowExplorer()
         {
@@ -233,7 +395,7 @@ public class Hello : IScript
             var tab = Active;
             _explorer.ShowConnections(_connections, tab.Connection, tab.Running);
             _explorer.ShowFile(tab.Pane.FilePath);
-            _explorer.ShowHistory(RepoRoot, tab.ScriptName, tab.Connection.Policy(), _runsEnded);
+            _explorer.ShowHistory(RepoRoot, tab.ScriptName, tab.Connection.Policy(), _runsEnded, tab.Connection.Alias, tab.HistoryAllEnvironments);
         }
 
         // How many runs ended in this tool, in any tab: the run history reads its folders again when it grows.
@@ -560,7 +722,8 @@ public class Hello : IScript
             if (_tabs.TabCount == 0 || Active.Connection != connection) return;
             var problem = connection.BridgeProblem;
             var pipe = connection.Bridge?.PipePath;
-            var runs = BridgeRunTabs(connection).Select(t => t.BridgeRunFile).ToList();
+            // Spec 10.1: a bridge run of a scenario is named with it.
+            var runs = BridgeRunTabs(connection).Select(t => t.BridgeRunLabel).ToList();
             var stopped = connection.StoppedAgentRuns.Select(s => s.File).ToList();
             // The self-test's agentend break mode shows the state as before: off with the switch, and no stopped run.
             if (SelfTest.BreakAgentEnd)
@@ -607,7 +770,11 @@ public class Hello : IScript
                 ShowRunTabs(stopped, connection);
             }
             else if (indicator == BridgeIndicator.AgentRunning) ShowRunTabs(runs, connection);
-            else Active.SelectSideTab("Policy");
+            else
+            {
+                UnfoldSidePane();
+                Active.SelectSideTab("Policy");
+            }
         }
 
         // Shows the one run's tab, or a menu of the runs' files, each showing its tab (the file's tab on the connection when the run's
@@ -726,10 +893,10 @@ public class Hello : IScript
         string AnswerBridge(TabConnection connection, BridgeServer bridge, string alias, BridgeRequest request, BridgeChannel channel)
         {
             if (request.Command == BridgeCommand.Run) return BridgeRun(connection, bridge, alias, request, channel);
-            // The policy and repo folder as they are now, read on the UI thread: a switch changed since the bridge started counts.
-            var now = FromUiThread(() => Tuple.Create(connection.Name, connection.Policy().Enforced(out _), RepoRoot));
+            // The policy, repo and scripts folders as they are now, read on the UI thread: a switch changed since the bridge started counts.
+            var now = FromUiThread(() => Tuple.Create(connection.Name, connection.Policy().Enforced(out _), RepoRoot, _settings.ScriptsFolder));
             if (now == null) return BridgeResponse.RefusedResult(alias, request.Path, UiBusy);
-            var result = ScriptHost.ValidateFile(request.Path, alias, now.Item1, now.Item2, now.Item3, channel.Log, out var summary);
+            var result = ScriptHost.ValidateFile(request.Path, alias, now.Item1, now.Item2, now.Item3, now.Item4, channel.Log, out var summary);
             AppendBridgeLine(() => TabShowing(request.Path, connection), "Validate · " + request.Path + " · " + summary);
             return result;
         }
@@ -770,6 +937,7 @@ public class Hello : IScript
             }
             if (start.Refusal != null) return BridgeResponse.RefusedResult(alias, request.Path, start.Refusal);
             var run = start.Request;
+            if (request.AllScenarios) return BridgeSeries(start.Tab, run, request, source, channel);
             RunResult result = null;
             try
             {
@@ -779,6 +947,30 @@ public class Hello : IScript
                 return result.RunJson;
             }
             finally { OnUiThread(() => start.Tab.EndRun(result, run.Cancel, run.ScriptPath)); }
+        }
+
+        // Spec 4.6: every scenario in turn, in the tab that took the first run, which stays locked until the series ends. Each run has
+        // its own Cancel; the client leaving cancels the run in progress, which stops the series. Returns the series' summary.
+        string BridgeSeries(ScriptTab tab, RunRequest first, BridgeRequest request, string source, BridgeChannel channel)
+        {
+            var current = first;
+            SeriesResult series = null;
+            RunRequest Next()
+            {
+                var next = FromUiThread(() => tab.NextBridgeRun(request.Path, request.Step, source, channel));
+                if (next == null) return null;
+                System.Threading.Volatile.Write(ref current, next);
+                // A client that left between two runs: the next one stops at its first safe point.
+                if (channel.ClientGone.IsCancellationRequested) tab.OnBridgeClientGone(next.Cancel, ClientLeft);
+                return next;
+            }
+            try
+            {
+                using (channel.ClientGone.Register(() => tab.OnBridgeClientGone(System.Threading.Volatile.Read(ref current).Cancel, ClientLeft)))
+                    series = ScriptHost.RunSeries(first, Next);
+                return series.ToJson();
+            }
+            finally { OnUiThread(() => tab.EndBridgeSeries(series, current.Cancel, first.ScriptPath)); }
         }
 
         const string WaitingForTab = "Waiting for the current run in XrmRun to end.";
@@ -829,7 +1021,7 @@ public class Hello : IScript
                 return null;
             }
             if (choice.BringToFront) ShowTab(target);
-            return BridgeStart.Taken(target.StartBridgeRun(request.Path, request.Step, source, channel), target);
+            return BridgeStart.Taken(target.StartBridgeRun(request.Path, request.Step, request.Scenario, request.AllScenarios, source, channel), target);
         }
 
         // The tab showing that file on the connection, else the tab shown.
@@ -935,7 +1127,7 @@ public class Hello : IScript
         // Reads (or changes) the tool's state on the UI thread for a bridge thread, which waits for it (the UI thread never waits on the
         // bridge). Null when the tool is closed, or busy past the wait: then <paramref name="read"/> never runs, so a bridge run the
         // bridge thread gave up on can't lock a tab later; once it has started, its answer is awaited whatever the wait.
-        T FromUiThread<T>(Func<T> read) where T : class
+        internal T FromUiThread<T>(Func<T> read) where T : class
         {
             if (!IsHandleCreated) return null;
             var done = new TaskCompletionSource<T>();
@@ -970,6 +1162,8 @@ public class Hello : IScript
                 StopBridge();
                 _aliasTimer.Dispose();
                 _bridgeRunsMenu.Dispose();
+                _paneTips.Dispose();
+                _settingsDialog?.Dispose();
             }
             base.Dispose(disposing);
             if (disposing) _linkFont?.Dispose(); // once the toolbar that used it is gone
@@ -1028,18 +1222,6 @@ public class Hello : IScript
             }
         }
 
-        // Where New and Save As start: the folder of the shown tab's file when it is in the repo folder, else the scripts root; a file
-        // name not taken there yet.
-        string SuggestedPath(string fileName)
-        {
-            var file = Active.Pane.FilePath;
-            var folder = file != null && ScriptHost.CheckScriptPath(RepoRoot, file) == null ? Path.GetDirectoryName(file) : _settings.ScriptsFolder ?? RepoRoot;
-            var name = Path.GetFileNameWithoutExtension(fileName);
-            var path = Path.Combine(folder, name + ".cs");
-            for (var n = 2; File.Exists(path); n++) path = Path.Combine(folder, name + n + ".cs");
-            return path;
-        }
-
         // A repo folder to put scripts in: the one set, else the one picked now. False when none.
         bool HasRepoFolder(ScriptTab asking) => (!string.IsNullOrEmpty(RepoRoot) && Directory.Exists(RepoRoot)) || PickRepoRoot(asking);
 
@@ -1056,10 +1238,9 @@ public class Hello : IScript
                 asking.SetStatus("No script created: pick the repo folder first.");
                 return;
             }
-            var path = (PickScriptPath ?? AskScriptPath)("New script", SuggestedPath("NewScript.cs"));
+            var path = (PickScriptPath ?? AskScriptPath)("New script", ScriptHost.SuggestNewScriptPath(RepoRoot, _settings.ScriptsFolder, Active.Pane.FilePath));
             if (path == null) return;
-            var refused = ScriptHost.CheckScriptPath(RepoRoot, path);
-            if (refused == null && File.Exists(path)) refused = Path.GetFileName(path) + " already exists. Open it, or pick another name.";
+            var refused = ScriptHost.CheckScriptPath(RepoRoot, path, mustBeNew: true);
             if (refused != null)
             {
                 asking.SetStatus("No script created. " + refused);
@@ -1112,13 +1293,12 @@ public class Hello : IScript
                 return false;
             }
             var old = tab.Pane.FilePath;
-            var path = (PickScriptPath ?? AskScriptPath)("Save As", old != null && ScriptHost.CheckScriptPath(RepoRoot, old) == null ? old : SuggestedPath("NewScript.cs"));
+            var path = (PickScriptPath ?? AskScriptPath)("Save As", ScriptHost.SuggestSaveAsPath(RepoRoot, _settings.ScriptsFolder, old, Active.Pane.FilePath));
             if (path == null) return false;
             if (ScriptTabs.SamePath(path, old)) return Save(tab);
             var refused = ScriptHost.CheckScriptPath(RepoRoot, path);
-            var tabs = Tabs;
-            var other = ScriptTabs.IndexOf(tabs.Select(t => t.Entry).ToList(), path, tab.Connection.Key);
-            if (refused == null && other >= 0 && tabs[other] != tab) refused = Path.GetFileName(path) + " is open in another tab. Close that tab first, or pick another name.";
+            var tabs = Tabs.ToList();
+            if (refused == null) refused = ScriptTabs.RefuseSaveAs(tabs.Select(t => t.Entry).ToList(), tabs.IndexOf(tab), path);
             if (refused != null)
             {
                 tab.SetStatus("Not saved. " + refused);
@@ -1260,6 +1440,31 @@ public class Hello : IScript
         internal static AgentSetup InstalledAgentSetup() =>
             new AgentSetup(Path.GetDirectoryName((SelfTest.BreakAgentPaths ? typeof(XrmRunPlugin) : typeof(IScript)).Assembly.Location));
 
+        static Task _downloadMarksRemoved;
+        static readonly object DownloadMarksGate = new object();
+
+        /// <summary>
+        /// Spec 8.3: the download mark taken off the files of the cli folder, once per XrmToolBox session (the first XrmRun tab opened;
+        /// a new version starts a new session), on a thread-pool thread. A file whose mark stays is a debug trace note, never an error
+        /// shown. The self-test waits on the task; its downloadmark mode skips the work.
+        /// </summary>
+        internal static Task RemoveDownloadMarksOnce()
+        {
+            lock (DownloadMarksGate)
+            {
+                if (_downloadMarksRemoved != null) return _downloadMarksRemoved;
+                var cli = Path.Combine(Path.GetDirectoryName(typeof(IScript).Assembly.Location), AgentSetup.CliFolder);
+                return _downloadMarksRemoved = SelfTest.BreakDownloadMark ? Task.CompletedTask : Task.Run(() =>
+                {
+                    try
+                    {
+                        foreach (var failed in ScriptHost.RemoveDownloadMarks(cli).Failed) DebugTraces.Note("download mark left: " + failed);
+                    }
+                    catch (Exception e) { DebugTraces.Note("download marks not checked: " + e.Message); }
+                });
+            }
+        }
+
         /// <summary>
         /// Opens the Settings window (toolbar Settings button). It starts from the settings saved last, as another XrmRun tab may have
         /// changed them, with this tool's repo folder. Each change is saved at once and applies to every editor now, to runs from the
@@ -1268,27 +1473,22 @@ public class Hello : IScript
         internal async Task OpenSettingsAsync()
         {
             if (Active.Running || _settingsOpen) return;
+            // Spec 10.10: from the click to the window shown, its first paint included.
+            var opening = Stopwatch.StartNew();
             ReloadSettings();
             _settingsOpen = true; // no second window, and no run from the toolbar, while it is open; a bridge run waits for it to close
             RefreshToolbar();
             try
             {
-                using (var dialog = new SettingsDialog(_settings, System.Globalization.CultureInfo.CurrentCulture, InstalledAgentSetup()))
-                {
-                    dialog.PickRepoRoot = AskRepoRoot;
-                    dialog.PickScriptsRoot = AskScriptsRoot;
-                    dialog.Changed += () =>
-                    {
-                        SaveSettings();
-                        foreach (var tab in Tabs) tab.Pane.ApplySettings(_settings);
-                        ShowScriptsFolder();
-                    };
-                    // Only the self-test's fake service for now: reading a real connection's sdkmessage table waits for the Dataverse checks.
-                    var fakeStore = Active.Connection.FakeStore;
-                    if (fakeStore != null) dialog.ReadEnvironment = () => ReadEnvironmentMessagesAsync(Active.Connection, fakeStore);
-                    if (AnswerSettingsDialog != null) await AnswerSettingsDialog(dialog);
-                    else dialog.ShowDialog(this);
-                }
+                var dialog = SettingsWindow();
+                dialog.StartOver(_settings);
+                _settingsOpening = opening;
+                // Only the self-test's fake service for now: reading a real connection's sdkmessage table waits for the Dataverse checks.
+                var connection = Active.Connection;
+                var fakeStore = connection.FakeStore;
+                dialog.ReadEnvironment = fakeStore == null ? null : (Func<Task<(IReadOnlyList<string>, Func<string, bool>)>>)(() => ReadEnvironmentMessagesAsync(connection, fakeStore));
+                if (AnswerSettingsDialog != null) await AnswerSettingsDialog(dialog);
+                else dialog.ShowDialog(this);
             }
             finally
             {
@@ -1296,6 +1496,39 @@ public class Hello : IScript
                 RefreshToolbar();
                 TabFreed();
             }
+        }
+
+        // Spec 10.10: the Settings window, built at the first click and shown again at the next ones; XrmToolBox closing it builds it
+        // again. Disposed with the tool.
+        SettingsDialog _settingsDialog;
+        Stopwatch _settingsOpening;
+
+        SettingsDialog SettingsWindow()
+        {
+            if (_settingsDialog != null && !_settingsDialog.IsDisposed) return _settingsDialog;
+            var dialog = _settingsDialog = new SettingsDialog(_settings, System.Globalization.CultureInfo.CurrentCulture, InstalledAgentSetup());
+            dialog.PickRepoRoot = AskRepoRoot;
+            dialog.PickScriptsRoot = AskScriptsRoot;
+            dialog.TraceText = () => DebugTraces.SessionText(_tabs.TabCount);
+            dialog.OpenTraceFolder = () =>
+            {
+                Directory.CreateDirectory(DebugTraces.Folder);
+                Process.Start("explorer.exe", "\"" + DebugTraces.Folder + "\"");
+            };
+            dialog.Opened += () =>
+            {
+                dialog.Update();
+                if (_settingsOpening != null) DebugTraces.Took("Settings window shown", _settingsOpening.ElapsedMilliseconds);
+                _settingsOpening = null;
+            };
+            dialog.Changed += () =>
+            {
+                SaveSettings();
+                foreach (var tab in Tabs) tab.Pane.ApplySettings(_settings);
+                ShowScriptsFolder();
+                DebugTraces.Apply(_settings.DebugTraces, _tabs.TabCount);
+            };
+            return dialog;
         }
 
         // Spec 7.2: the sdkmessage names of the connection and its Custom APIs (which the APIs tab handles), read off the UI thread as

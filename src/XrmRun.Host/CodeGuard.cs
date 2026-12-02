@@ -10,7 +10,7 @@ namespace XrmRun.Host
 {
     /// <summary>
     /// The code guard (spec 7.6): refuses a bridge script whose semantic model references reflection (typeof and nameof aside),
-    /// Activator, Assembly.Load*, System.Net, System.Diagnostics.Process, P/Invoke, AppDomain, Marshal, a Dataverse client
+    /// Activator, Assembly.Load*, System.Net, System.ServiceModel (its exceptions and fault details aside), System.Diagnostics.Process, P/Invoke, AppDomain, Marshal, a Dataverse client
     /// of its own, XML read from a URL or path string, or XSLT with scripts enabled. Files and the registry are not guarded. Names are resolved by Roslyn, so aliases, <c>using static</c> and <c>global::</c> lead to the same symbol.
     /// It stops scripts that would get around the service wrapper by mistake or by shortcut; it is not a sandbox (spec 12).
     /// </summary>
@@ -220,6 +220,9 @@ namespace XrmRun.Host
             if (name == "System.Runtime.InteropServices.DllImportAttribute") return PInvoke;
             if (name.StartsWith("System.Diagnostics.Process", StringComparison.Ordinal)) return "System.Diagnostics.Process";
             if (InNamespace(name, "System.Net")) return "System.Net (HTTP, sockets)";
+            // Channels, clients, bindings and hosts send or take requests the service wrapper never sees; a fault and its details
+            // only read the error Dataverse sent back (catch FaultException<OrganizationServiceFault>).
+            if (InNamespace(name, "System.ServiceModel") && !IsException(type) && !WcfFaultDetails.Contains(name)) return ServiceModel;
             // It fetches any URL an XML reader, document or stylesheet names.
             if (name == "System.Xml.XmlUrlResolver") return "XmlUrlResolver";
             if (InNamespace(name, "System.Reflection") || ReflectionLike.Contains(name)) return Reflection;
@@ -230,6 +233,23 @@ namespace XrmRun.Host
 
         const string Reflection = "Reflection";
         const string PInvoke = "P/Invoke (DllImport)";
+        const string ServiceModel = "System.ServiceModel (WCF channels and clients)";
+
+        /// <summary>The System.ServiceModel types a caught fault hands over, besides the exceptions themselves.</summary>
+        static readonly string[] WcfFaultDetails =
+        {
+            "System.ServiceModel.FaultCode",
+            "System.ServiceModel.FaultReason",
+            "System.ServiceModel.FaultReasonText",
+            "System.ServiceModel.ExceptionDetail"
+        };
+
+        static bool IsException(ITypeSymbol type)
+        {
+            for (var t = type; t != null; t = t.BaseType)
+                if (FullName(t) == "System.Exception") return true;
+            return false;
+        }
 
         static string ClientRule(INamedTypeSymbol client) => "A Dataverse client of its own (new " + client.Name + ")";
 
@@ -297,11 +317,13 @@ namespace XrmRun.Host
             return ns == null || ns.IsGlobalNamespace ? name : ns.ToDisplayString() + "." + name;
         }
 
-        // Spec 7.6: the rule and the source line, in the shape of the Layer A message (spec 7.3), with the switch to turn it off.
+        // Spec 7.6: the rule and the source line, in the shape of the Layer A message (spec 7.3), with the switch to turn it off. A
+        // line of an included file names it first (helpers/Finders.cs line 4, ...).
         static BlockReason Block(string what, SyntaxNode node, string connectionName, string alias)
         {
             var line = node.GetLocation().GetLineSpan().StartLinePosition.Line;
-            var code = "line " + (line + 1) + ", " + Shown(node.SyntaxTree.GetText().Lines[line].ToString());
+            var file = node.SyntaxTree.FilePath;
+            var code = (string.IsNullOrEmpty(file) ? "" : file + " ") + "line " + (line + 1) + ", " + Shown(node.SyntaxTree.GetText().Lines[line].ToString());
             var rule = what + " is not allowed in bridge runs";
             alias = alias?.Trim() ?? string.Empty;
             return new BlockReason(BlockLayer.Guard, rule, null, code, new[]

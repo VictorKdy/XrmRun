@@ -3,24 +3,24 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>XrmRun</AssemblyName>
     <RootNamespace>XrmRun.Plugin</RootNamespace>
-    <LangVersion>latest</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <DebugType>portable</DebugType>
-    <Version>1.2026.11.1</Version>
-    <AssemblyVersion>1.2026.11.1</AssemblyVersion>
+    <Version>1.2026.12.1</Version>
+    <AssemblyVersion>1.2026.12.1</AssemblyVersion>
     <Company>XrmRun</Company>
     <XtbDeploy>true</XtbDeploy>
     <!-- ADR-0001, spec 13.2: only XrmRun.dll and its PDB go to Plugins\. These go to Plugins\XrmRun\. Never System.Memory, Buffers, Unsafe, TTE, Vectors. -->
     <XtbPrivateDlls>Microsoft.CodeAnalysis.dll;Microsoft.CodeAnalysis.CSharp.dll;System.Collections.Immutable.dll;System.Reflection.Metadata.dll;System.Text.Encoding.CodePages.dll;ICSharpCode.AvalonEdit.dll;XrmRun.Host.dll;XrmRun.Core.dll;XrmRun.Abstractions.dll</XtbPrivateDlls>
-    <!-- Spec 8.3, 13.5, 17: the agent CLI, the scripts csproj template, the agent guide and the agent skill, in Plugins\XrmRun\cli\ (paths relative to the output folder, sub-folders kept). XrmRun.nuspec lists the same files; scripts\pack.ps1 checks the package holds exactly these. -->
-    <XtbPrivateFiles>cli\xrmrun.ps1;cli\XrmRun.Scripts.csproj.template;cli\AGENT.md;cli\skills\xrmrun\SKILL.md</XtbPrivateFiles>
+    <!-- Spec 8.3, 13.5, 17: the agent CLI, the scripts csproj template, the agent guide and the agent skill (SKILL.md and every file of its references\), in Plugins\XrmRun\cli\ (paths relative to the output folder, sub-folders kept). XrmRun.nuspec lists the same files; scripts\pack.ps1 checks the package holds exactly these, and every file under skills\xrmrun\. -->
+    <XtbPrivateFiles>cli\xrmrun.ps1;cli\XrmRun.Scripts.csproj.template;cli\AGENT.md;cli\skills\xrmrun\SKILL.md;cli\skills\xrmrun\references\boundaries.md;cli\skills\xrmrun\references\concurrency.md;cli\skills\xrmrun\references\diagnose.md;cli\skills\xrmrun\references\flows.md;cli\skills\xrmrun\references\tests.md;cli\skills\xrmrun\references\user-access.md</XtbPrivateFiles>
   </PropertyGroup>
   <ItemGroup>
     <None Include="..\..\cli\xrmrun.ps1" Link="cli\xrmrun.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\cli\XrmRun.Scripts.csproj.template" Link="cli\XrmRun.Scripts.csproj.template" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\docs\AGENT.md" Link="cli\AGENT.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\skills\xrmrun\SKILL.md" Link="cli\skills\xrmrun\SKILL.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\skills\xrmrun\references\*.md" Link="cli\skills\xrmrun\references\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="XrmToolBoxPackage" Version="1.2026.9.78" PrivateAssets="all" ExcludeAssets="runtime" />

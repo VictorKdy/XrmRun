@@ -144,7 +144,7 @@ namespace XrmRun.Host
 
         static readonly string[] Devices = { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" };
 
-        static bool IsDeviceName(string segment)
+        internal static bool IsDeviceName(string segment)
         {
             var name = segment.Split('.')[0].TrimEnd(' ');
             if (Devices.Contains(name, StringComparer.OrdinalIgnoreCase)) return true;
@@ -152,11 +152,11 @@ namespace XrmRun.Host
                 && name[3] >= '1' && name[3] <= '9';
         }
 
-        static bool IsUnder(string path, string root) => path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        internal static bool IsUnder(string path, string root) => path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
         // The path with its deepest existing part replaced by what Windows really opens (junctions, links and 8.3 names resolved);
         // the parts that don't exist yet can't be links.
-        static string RealPath(string full)
+        internal static string RealPath(string full)
         {
             var existing = full;
             var rest = string.Empty;

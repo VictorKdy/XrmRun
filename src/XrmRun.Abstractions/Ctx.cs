@@ -23,6 +23,15 @@ namespace XrmRun
         public abstract void Fail(string reason);
 
         /// <summary>
+        /// Records a check and goes on: the log shows <c>✓ message</c> when <paramref name="condition"/> is true, <c>✗ message</c>
+        /// otherwise, and run.json lists it in <c>checks</c>. When the step ends, if any of its checks failed, the step ends Failed
+        /// ("1 of 3 checks failed: " and the first failed message) and the later steps don't run; the cleanup runs as usual. An
+        /// exception or <see cref="Fail"/> after a failed check gives the reason instead; the checks stay listed. In the [Cleanup]
+        /// method, a failed check fails the cleanup. Use it for what a test asserts, and <see cref="Fail"/> to stop at once.
+        /// </summary>
+        public abstract void Expect(bool condition, string message);
+
+        /// <summary>
         /// Logs this label as the run's progress and keeps it as <c>ctx.Run.LastCheckpoint</c> (run.json <c>lastCheckpoint</c>), then
         /// stops the run here if the user clicked Cancel.
         /// </summary>
@@ -122,8 +131,8 @@ namespace XrmRun
         public abstract RunInfo Run { get; }
 
         /// <summary>
-        /// Values kept between steps and runs (spec 6.3), saved to <c>state.json</c> after each step and loaded before the first one,
-        /// so a later run of one step reads what an earlier step stored. These come back as the same type: string, bool, int, long,
+        /// Values kept between steps and runs (spec 6.3), saved to <c>state@&lt;alias&gt;.json</c> after each step and loaded before the
+        /// first one, so a later run of one step on the same alias reads what an earlier step stored (another alias starts empty). These come back as the same type: string, bool, int, long,
         /// double, decimal, Guid, DateTime, EntityReference (logical name, id, name). Lists come back as <c>List&lt;object&gt;</c>,
         /// dictionaries as <c>Dictionary&lt;string, object&gt;</c>, with their items kept the same way. Any other value must
         /// serialize with Newtonsoft.Json and comes back as its JSON: dictionaries, lists, strings, bools, whole numbers as long,

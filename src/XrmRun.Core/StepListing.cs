@@ -9,29 +9,31 @@ namespace XrmRun.Core
     /// </summary>
     public static class StepListing
     {
-        /// <summary>The steps just read from the buffer: the same steps keep the statuses shown, other steps start Pending.</summary>
+        /// <summary>
+        /// The steps just read from the buffer: the same steps keep the statuses and checks shown, other steps start Pending.
+        /// </summary>
         public static IReadOnlyList<StepResult> AfterBufferRead(IReadOnlyList<StepResult> shown, IReadOnlyList<StepResult> read) =>
-            read.Select(step => StatusShown(shown, step) is StepStatus status ? step.With(status) : step.With(StepStatus.Pending)).ToList();
+            read.Select(step => Shown(shown, step) ?? step.Reset()).ToList();
 
-        /// <summary>As a run starts: every step Pending, or only <paramref name="onlyStep"/> for a one-step run.</summary>
+        /// <summary>As a run starts: every step Pending without checks, or only <paramref name="onlyStep"/> for a one-step run.</summary>
         public static IReadOnlyList<StepResult> AtRunStart(IReadOnlyList<StepResult> shown, int? onlyStep) =>
-            shown.Select(s => onlyStep == null || s.Number == onlyStep ? s.With(StepStatus.Pending) : s).ToList();
+            shown.Select(s => onlyStep == null || s.Number == onlyStep ? s.Reset() : s).ToList();
 
-        /// <summary>A status change from the run: the run's statuses, or for a one-step run only that step's.</summary>
+        /// <summary>A status change from the run: the run's statuses and checks, or for a one-step run only that step's.</summary>
         public static IReadOnlyList<StepResult> AfterRunUpdate(IReadOnlyList<StepResult> shown, IReadOnlyList<StepResult> fromRun, int? onlyStep) =>
             onlyStep == null
                 ? fromRun
-                : fromRun.Select(s => s.Number == onlyStep ? s : s.With(StatusShown(shown, s) ?? StepStatus.Pending)).ToList();
+                : fromRun.Select(s => s.Number == onlyStep ? s : Shown(shown, s) ?? s.Reset()).ToList();
 
         /// <summary>
-        /// The cleanup just read from the buffer (null when it has none): it keeps the status shown, with the mode the buffer now
-        /// sets; a cleanup not shown before starts Pending.
+        /// The cleanup just read from the buffer (null when it has none): it keeps the status and checks shown, with the mode the
+        /// buffer now sets; a cleanup not shown before starts Pending.
         /// </summary>
         public static CleanupResult CleanupAfterBufferRead(CleanupResult shown, CleanupResult read) =>
-            read == null || shown == null ? read : read.With(shown.Status);
+            read == null || shown == null ? read : read.With(shown.Status).WithChecksOf(shown);
 
-        // The status shown for the same step (same number and title), or null if it is not shown.
-        static StepStatus? StatusShown(IReadOnlyList<StepResult> shown, StepResult step) =>
-            shown.FirstOrDefault(s => s.Number == step.Number && s.Title == step.Title)?.Status;
+        // The same step as shown (same number and title), with its status and checks, or null if it is not shown.
+        static StepResult Shown(IReadOnlyList<StepResult> shown, StepResult step) =>
+            shown.FirstOrDefault(s => s.Number == step.Number && s.Title == step.Title);
     }
 }

@@ -18,7 +18,7 @@ namespace XrmRun.Plugin
     {
         const string MessageColumn = "message", DefaultColumn = "default", SendsColumn = "sends", CategoryColumn = "category", ResetColumn = "reset";
 
-        readonly XrmRunSettings _settings;
+        XrmRunSettings _settings;
         readonly CultureInfo _culture;
         readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
 
@@ -38,6 +38,9 @@ namespace XrmRun.Plugin
         readonly TextBox _abstractionsPath = new TextBox { ReadOnly = true, Width = 400 };
         readonly Label _cliMissing = MissingLabel(), _abstractionsMissing = MissingLabel();
         readonly Label _copied = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 7, 3, 0) };
+        // Spec 10.10: the debug traces, kept with the settings; Copy traces copies this session's trace, Open folder shows the files.
+        readonly CheckBox _traces = new CheckBox { Text = "Record slow clicks and pauses", AutoSize = true, Margin = new Padding(3, 5, 3, 3) };
+        readonly Label _tracesCopied = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 7, 3, 0) };
 
         readonly TextBox _search = new TextBox { Width = 200 };
         readonly Button _find = new Button { Text = "Find in this environment", AutoSize = true };
@@ -108,6 +111,17 @@ namespace XrmRun.Plugin
 
         static string ScriptsRootText(string setting) => string.IsNullOrEmpty(setting) ? "The repo folder" : setting;
 
+        /// <summary>Shows the window without taking the focus from another program (the self-test's uiclicks scenario).</summary>
+        internal bool ShowWithoutFocus { get; set; }
+
+        protected override bool ShowWithoutActivation => ShowWithoutFocus;
+
+        /// <summary>This session's debug trace (Copy traces); null when there is none yet. Set by the tool.</summary>
+        public Func<string> TraceText { get; set; }
+
+        /// <summary>Shows the trace files' folder (Open folder). Set by the tool.</summary>
+        public Action OpenTraceFolder { get; set; }
+
         /// <summary>Puts text on the clipboard (the Copy buttons); replaced by the self-test, which leaves the user's clipboard alone.</summary>
         public Action<string> CopyToClipboard { get; set; } = Clipboard.SetText;
 
@@ -123,7 +137,8 @@ namespace XrmRun.Plugin
             MinimizeBox = MaximizeBox = false;
             ShowInTaskbar = false;
             _tabs.TabPages.Add(GeneralPage());
-            _tabs.TabPages.Add(MessagesPage());
+            var messages = MessagesPage();
+            _tabs.TabPages.Add(messages);
             Controls.Add(_tabs);
             var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.OK };
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
@@ -131,7 +146,103 @@ namespace XrmRun.Plugin
             Controls.Add(bottom);
             CancelButton = close;
             ShowGeneral();
-            ShowMessages();
+            // Spec 10.10: the SDK messages list fills when its tab is first shown, not when the window opens on General.
+            _tabs.SelectedIndexChanged += (s, e) => { if (_tabs.SelectedTab == messages) ListMessages(); };
+        }
+
+        /// <summary>
+        /// Spec 10.10: the tool builds the window once and shows it again at each Settings click (building it took 210-240 ms on the
+        /// UI thread). Before each show, the window starts over from these settings: General, no list read from an environment, no
+        /// search, no line left from the last time, and the self-test's replacements gone.
+        /// </summary>
+        public void StartOver(XrmRunSettings settings)
+        {
+            var before = ShownTexts();
+            _settings = settings;
+            _list = null;
+            _environmentMessages = null;
+            _isCustomApi = null;
+            ConfirmLoosen = null;
+            CopyToClipboard = Clipboard.SetText;
+            ShowWithoutFocus = false;
+            _showing = true;
+            try
+            {
+                _tabs.SelectedIndex = 0;
+                _search.Text = _newName.Text = string.Empty;
+                _newCategory.SelectedIndex = -1;
+                _grid.Rows.Clear();
+                foreach (var line in new[] { _scriptsError, _copied, _tracesCopied, _status, _addError }) line.Text = string.Empty;
+            }
+            finally { _showing = false; }
+            ShowGeneral();
+            _changedSinceShown = ShownTexts() != before;
+        }
+
+        // Spec 10.10: shown again, the window laid out each panel again (60 ms on the UI thread, uiclicks, 150 %, DPI-unaware), though
+        // nothing in it had changed. Its panels' layout is held while it is shown and let go without running, unless StartOver changed
+        // a text it shows. A change made while it is open lays out its own part when it happens.
+        bool _changedSinceShown;
+
+        string ShownTexts()
+        {
+            var texts = new System.Text.StringBuilder();
+            void Add(Control control)
+            {
+                texts.Append(control.Text).Append('\n');
+                foreach (Control child in control.Controls) Add(child);
+            }
+            Add(_tabs);
+            return texts.ToString();
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (!value || !IsHandleCreated || SelfTest.BreakSettingsLayout)
+            {
+                base.SetVisibleCore(value);
+                return;
+            }
+            var held = new List<Control>();
+            void Hold(Control control)
+            {
+                if (control.Controls.Count == 0) return;
+                control.SuspendLayout();
+                held.Add(control);
+                foreach (Control child in control.Controls) Hold(child);
+            }
+            Hold(this);
+            try { base.SetVisibleCore(true); }
+            finally
+            {
+                for (var i = held.Count - 1; i >= 0; i--) held[i].ResumeLayout(_changedSinceShown);
+                _changedSinceShown = false;
+            }
+        }
+
+        /// <summary>Raised each time the window is shown, once it is on screen (Shown is raised the first time only).</summary>
+        public event Action Opened;
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && Opened != null) BeginInvoke((Action)(() => Opened?.Invoke()));
+        }
+
+        // A window shown without a dialog loop (the self-test's) is hidden on Close, not destroyed, to be shown again. A modal one is
+        // hidden by Windows Forms itself; XrmToolBox closing destroys either.
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.Cancel || Modal || e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true;
+            Hide();
+        }
+
+        // The SDK messages list, filled once; later changes fill it again themselves.
+        void ListMessages()
+        {
+            if (_list == null) ShowMessages();
         }
 
         TabPage GeneralPage()
@@ -157,12 +268,17 @@ namespace XrmRun.Plugin
             Row("Agent CLI", _cliPath, copyCli, _cliMissing);
             Row(AgentSetup.AbstractionsFile, _abstractionsPath, copyAbstractions, _abstractionsMissing);
             Row("", copySnippet, _copied);
+            var copyTraces = new Button { Text = "Copy traces", AutoSize = true };
+            var traceFolder = new LinkLabel { Text = "Open folder", AutoSize = true, Margin = new Padding(3, 7, 3, 0) };
+            Row("Debug traces", _traces, copyTraces, traceFolder, _tracesCopied);
             var note = new Label
             {
                 Dock = DockStyle.Top, AutoSize = true, ForeColor = SystemColors.GrayText, Padding = new Padding(3, 12, 3, 0), MaximumSize = new Size(640, 0),
                 Text = "Each change is saved at once, for every connection. Scripts and agents can't change these settings. run.json gives the separator of each CSV a run writes.\n\n"
                     + "Agent CLI and " + AgentSetup.AbstractionsFile + " are files this XrmToolBox installed with XrmRun. Copy agent snippet copies the lines to paste into your repo's CLAUDE.md or AGENTS.md: "
-                    + "the CLI commands with this path, and how to compile your scripts with dotnet build."
+                    + "the CLI commands with this path, and how to compile your scripts with dotnet build.\n\n"
+                    + "Debug traces write down the clicks in XrmRun that take 30 ms or more and the pauses of the window, with times only: no script text, values, data, "
+                    + "connection names or user names. Copy traces copies this session's trace, to paste into a bug report."
             };
             page.Controls.Add(note);
             page.Controls.Add(table);
@@ -189,6 +305,9 @@ namespace XrmRun.Plugin
             copyCli.Click += (s, e) => CopyCli();
             copyAbstractions.Click += (s, e) => CopyAbstractions();
             copySnippet.Click += (s, e) => CopySnippet();
+            _traces.CheckedChanged += (s, e) => Edit(() => _settings.DebugTraces = _traces.Checked);
+            copyTraces.Click += (s, e) => CopyTraces();
+            traceFolder.LinkClicked += (s, e) => OpenTraceFolder?.Invoke();
             return page;
         }
 
@@ -220,6 +339,30 @@ namespace XrmRun.Plugin
         public void CopyAbstractions() => Copy(_abstractionsPath.Text, AgentSetup.AbstractionsFile + " path");
 
         public void CopySnippet() => Copy(_agent.Snippet, "Agent snippet");
+
+        /// <summary>Copy traces: this session's trace, or a line saying how to get one.</summary>
+        public void CopyTraces()
+        {
+            var text = TraceText?.Invoke();
+            if (text == null)
+            {
+                _tracesCopied.Text = "No trace yet. Tick Debug traces, then do what felt slow.";
+                return;
+            }
+            try
+            {
+                CopyToClipboard(text);
+                _tracesCopied.Text = "Traces copied.";
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                _tracesCopied.Text = "Couldn't copy: another program is using the clipboard. Try again.";
+            }
+        }
+
+        /// <summary>The Debug traces box and the line after Copy traces (self-test).</summary>
+        public CheckBox TracesBox => _traces;
+        public string TracesCopiedShown => _tracesCopied.Text;
 
         TabPage MessagesPage()
         {
@@ -277,6 +420,7 @@ namespace XrmRun.Plugin
                 _fontSize.Value = _settings.EditorFontSizeInUse;
                 _tabWidth.Value = _settings.TabWidthInUse;
                 _targetEnv.Text = _settings.NewScriptTargetEnv ?? string.Empty;
+                _traces.Checked = _settings.DebugTraces;
                 ShowPath(_cliPath, _cliMissing, _agent.CliPath);
                 ShowPath(_abstractionsPath, _abstractionsMissing, _agent.AbstractionsPath);
             }
@@ -414,11 +558,33 @@ namespace XrmRun.Plugin
         public string CopiedShown => _copied.Text;
 
         /// <summary>The SDK messages search box, the add line and the count line.</summary>
-        public TextBox SearchBox => _search;
-        public string StatusText => _status.Text;
+        public TextBox SearchBox
+        {
+            get
+            {
+                ListMessages();
+                return _search;
+            }
+        }
+
+        public string StatusText
+        {
+            get
+            {
+                ListMessages();
+                return _status.Text;
+            }
+        }
 
         /// <summary>The messages the list shows, in order.</summary>
-        public string[] RowNames => _grid.Rows.Cast<DataGridViewRow>().Select(r => (string)r.Tag).ToArray();
+        public string[] RowNames
+        {
+            get
+            {
+                ListMessages();
+                return _grid.Rows.Cast<DataGridViewRow>().Select(r => (string)r.Tag).ToArray();
+            }
+        }
 
         /// <summary>A message's row as shown: its default, its category, and Reset when it has an override.</summary>
         public string RowText(string message)
@@ -446,8 +612,11 @@ namespace XrmRun.Plugin
             return _addError.Text.Length == 0 ? null : _addError.Text;
         }
 
-        DataGridViewRow RowOf(string message) =>
-            _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => string.Equals((string)r.Tag, message, StringComparison.OrdinalIgnoreCase));
+        DataGridViewRow RowOf(string message)
+        {
+            ListMessages();
+            return _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => string.Equals((string)r.Tag, message, StringComparison.OrdinalIgnoreCase));
+        }
 
         sealed class SeparatorItem
         {

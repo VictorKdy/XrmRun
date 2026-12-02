@@ -12,7 +12,7 @@ using Newtonsoft.Json.Linq;
 namespace XrmRun.Host
 {
     /// <summary>
-    /// Reads and writes a script's <c>state.json</c> (spec 6.3). Strings, bools and null are plain JSON; the types listed on
+    /// Reads and writes a script's state file, <c>state@&lt;alias&gt;.json</c> (spec 6.3). Strings, bools and null are plain JSON; the types listed on
     /// <see cref="Ctx.State"/> are written as <c>{"$type": "Guid", "value": ...}</c> so they come back as the same type.
     /// </summary>
     static class StateFile
@@ -40,7 +40,7 @@ namespace XrmRun.Host
             catch (Exception error) when (error is JsonException || error is FormatException || error is InvalidCastException || error is OverflowException
                 || error is ArgumentException || error is InvalidOperationException || error is IOException || error is UnauthorizedAccessException)
             {
-                throw new StateException("state.json can't be read: " + error.Message + " Reset state in the Steps tab to start again.");
+                throw new StateException(Path.GetFileName(path) + " can't be read: " + error.Message + " Reset state in the Steps tab to start again.");
             }
         }
 
@@ -64,7 +64,7 @@ namespace XrmRun.Host
             try { Write(path, Utf8.GetBytes(root.ToString(Formatting.Indented))); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                throw new StateException("state.json can't be saved: " + error.Message);
+                throw new StateException(Path.GetFileName(path) + " can't be saved: " + error.Message);
             }
             return DecodeObject(root);
         }

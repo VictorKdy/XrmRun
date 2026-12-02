@@ -8,7 +8,7 @@ using Xunit;
 namespace XrmRun.Host.Tests
 {
     // Spec 7.6: a bridge validate refuses a script whose semantic model references reflection (typeof and nameof aside),
-    // Activator, Assembly.Load*, System.Net, System.Diagnostics.Process, P/Invoke, AppDomain, Marshal, or builds a Dataverse client
+    // Activator, Assembly.Load*, System.Net, System.ServiceModel (but for its faults), System.Diagnostics.Process, P/Invoke, AppDomain, Marshal, or builds a Dataverse client
     // of its own; Blocked with blocked.layer Guard, the rule and the source line. Off with Layer A's "Unrestricted code"; never for
     // manual runs.
     public class ScriptHostCodeGuardTests : IDisposable
@@ -224,6 +224,63 @@ namespace XrmRun.Host.Tests
             var result = Validate(Script("", types: types));
 
             AssertGuarded(result, "A Dataverse client of its own (new ServiceProxy)", 13, "public class Mine : Microsoft.Xrm.Sdk.Client.ServiceProxy<object> { }");
+        }
+
+        // Spec 7.6: a WCF channel, client, binding or host sends requests the service wrapper never sees.
+        [Theory]
+        [InlineData("var f = new System.ServiceModel.ChannelFactory<Microsoft.Xrm.Sdk.IOrganizationService>(\"endpoint\");")]
+        [InlineData("object b = new System.ServiceModel.BasicHttpBinding();")]
+        [InlineData("object a = new System.ServiceModel.EndpointAddress(\"https://contoso.example/svc\");")]
+        public void A_WCF_channel_or_binding_blocks(string body)
+        {
+            AssertGuarded(Validate(Script(body)), "System.ServiceModel (WCF channels and clients)", 9, body.TrimEnd(';'));
+        }
+
+        [Fact]
+        public void A_class_that_derives_from_ClientBase_blocks()
+        {
+            var types = "public class Mine : System.ServiceModel.ClientBase<Microsoft.Xrm.Sdk.IOrganizationService> { }";
+
+            AssertGuarded(Validate(Script("", types: types)), "System.ServiceModel (WCF channels and clients)", 12, types);
+        }
+
+        // The usual way to read a Dataverse error code: the fault and its details stay allowed.
+        const string CatchFault =
+            "try { ctx.Service.Retrieve(\"account\", Guid.NewGuid(), new ColumnSet(\"name\")); }"
+            + " catch (FaultException<OrganizationServiceFault> fault) { ctx.Log(\"caught \", fault.Detail != null, \" \", fault.Code != null, \" \", fault.Reason.ToString().Length > 0); }"
+            + " catch (CommunicationException) { ctx.Log(\"no fault\"); }";
+
+        const string FaultUsings = "using System;\nusing System.ServiceModel;\nusing Microsoft.Xrm.Sdk;\nusing Microsoft.Xrm.Sdk.Query;";
+
+        [Fact]
+        public void A_script_that_catches_FaultException_of_OrganizationServiceFault_validates_in_a_bridge_validate()
+        {
+            var result = Validate(Script(CatchFault, usings: FaultUsings));
+
+            Assert.True(result.Status == ValidateStatus.Valid, result.Summary + " " + string.Join(" | ", result.Log));
+        }
+
+        RunResult BridgeRun(string source) =>
+            ScriptHost.Run(new RunRequest(source, _repo) { Alias = "dev", ConnectionName = "Contoso Dev", Service = TestTarget.Service(), Policy = Dev(), Mode = RunMode.Bridge });
+
+        [Fact]
+        public void A_bridge_run_that_catches_FaultException_of_OrganizationServiceFault_reads_the_fault()
+        {
+            var result = BridgeRun(Script(CatchFault, usings: FaultUsings));
+
+            Assert.Equal(RunStatus.Success, result.Status);
+            Assert.Contains("caught True True True", result.Log);
+        }
+
+        [Fact]
+        public void A_bridge_run_that_builds_a_ChannelFactory_is_blocked_by_the_guard_before_any_request()
+        {
+            var result = BridgeRun(Script("var f = new System.ServiceModel.ChannelFactory<Microsoft.Xrm.Sdk.IOrganizationService>(\"endpoint\");"));
+
+            Assert.Equal(RunStatus.Blocked, result.Status);
+            Assert.Equal(BlockLayer.Guard, result.Blocked.Layer);
+            Assert.Equal("System.ServiceModel (WCF channels and clients) is not allowed in bridge runs", result.Blocked.Rule);
+            Assert.Empty(result.Writes);
         }
 
         [Fact]

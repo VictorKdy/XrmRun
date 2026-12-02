@@ -35,7 +35,7 @@ namespace XrmRun.Host.Tests
             var request = new RunRequest(source, _repo) { Alias = "dev", Service = service ?? TestTarget.Service(), ConfirmProd = confirmation => confirmation.ExpectedName };
             if (tag != null) request.Policy = LayerAPolicy.Defaults(tag.Value);
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             Assert.True(run.Result.Status == RunStatus.Success, run.Result.Summary() + string.Join(" | ", run.Result.CompileErrors));
             return run.Result;
         }

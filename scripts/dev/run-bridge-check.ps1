@@ -4,7 +4,8 @@
 # \\.\pipe\xrmrun-dev), then checks from outside: the discovery file, the pipe ACL read back, cli\xrmrun.ps1 in Windows
 # PowerShell 5.1 (powershell.exe) AND PowerShell 7 (pwsh) (status; validate of a valid file -> exit 0 Valid, of a compile
 # error -> exit 2 with the errors in the JSON, of a guarded call -> exit 3 Blocked by the code guard (spec 6.1, 7.6); real runs
-# on the fake (spec 6.2, 8.2): a streamed run -> 0 with the full run.json (mode Bridge), ctx.Fail -> 1, a compile error -> 2,
+# on the fake (spec 6.2, 8.2): a streamed run -> 0 with the full run.json (mode Bridge), ctx.Fail -> 1, a failing ctx.Expect -> 1
+# with run.json checks (the step's and the cleanup's), a compile error -> 2,
 # the code guard and a Layer A Deny -> 3, the user's Cancel in XrmRun -> 4, -Step 2 runs step 2 only; approvals (spec 7.3: the
 # fake's Custom API cell is Approval for bridge runs, the self-test answers the dialog by file name): one "waiting: approval" line,
 # approved -> 0, refused -> 3 Blocked (layer Approval), no answer -> 4 "Approval timed out" after the 3 s this check sets
@@ -13,10 +14,15 @@
 # in XrmRun, a TargetEnv without a bridge -> 10, no TargetEnv -> 10 with how to fix it, relative paths, a RunAs outside the
 # Bridge switches -> validate 3 (Layer A), -All with -Step -> 1 (refused), no path -> 10; -Quiet prints the result line alone (a
 # quick run with its whole log in log.txt -> 0, a compile error -> 2, Layer A -> 3), the waiting line then the result on an
-# approval (-> 0), and still says why at exit 10; the commands of docs/AGENT.md on the
-# shipped samples (copied to samples\ in the repo folder): each validates (consts, steps), MigrateAccounts runs in DryRun with its CSV
-# in files and its separator, then -Step 2 alone, OutboxSharePointTest runs with its cleanup, CheckSalesRoles ends Blocked (exit 3) at
-# its TryAs while RunAs is off for bridge runs; a planted stale discovery file (pid gone)
+# approval (-> 0), and still says why at exit 10; scenarios (spec 4.6): validate lists them, -Scenario runs one with its values
+# (the file unchanged, folder -<scenario>), -AllScenarios -Quiet prints the summary alone (Failed goes on -> 1), -Scenario with
+# -AllScenarios -> 10, an unknown scenario -> 1, a scenario setting a @host const -> 2 (XR0003); the commands of docs/AGENT.md on the
+# shipped samples (copied to samples\ in the repo folder, the tool's scripts folder here): each validates (consts, steps, includes),
+# a missing @include -> 2 (XR0004 on its line), MigrateAccounts runs in DryRun with its CSV
+# in files and its separator, then -Step 2 alone, OutboxSharePointTest runs with its cleanup and its included helper (run.json
+# includes with the sha256, the copy under included/), CheckSalesRoles ends Blocked (exit 3) at
+# its TryAs while RunAs is off for bridge runs, AccountNumberPluginTest (an included file, scenarios, checks) passes with the file's
+# values and with -AllScenarios -Quiet (every scenario Success, -> 0); a planted stale discovery file (pid gone)
 # flagged by status and run -> 10; a busy tab (a second run of the same file waits with a log line, then runs), two files at once
 # (each runs in its own script tab, nothing waits), two connections at once (bridge.uat: a tab moves to the made-up Contoso UAT,
 # alias uat, its switch on -> xrmrun-uat beside xrmrun-dev with its own discovery file, status lists both live, a run on each pipe
@@ -72,7 +78,10 @@ function Start-Cli([string]$shell, [string[]]$cliArgs, [string]$cwd = $repo) {
     $psi.WorkingDirectory = $cwd
     $psi.StandardOutputEncoding = $utf8
     $quoted = $cliArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
-    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $cli + '" ' + ($quoted -join ' ')
+    # The agent snippet's command (AgentSetup.Command), which sets RemoteSigned for its own process. Nothing else sets a policy
+    # (no PSExecutionPolicyPreference inherited), so on a Restricted machine this tests the command as an agent runs it.
+    $psi.Arguments = '-NoProfile -ExecutionPolicy RemoteSigned -File "' + $cli + '" ' + ($quoted -join ' ')
+    [void]$psi.EnvironmentVariables.Remove('PSExecutionPolicyPreference')
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $p = [System.Diagnostics.Process]::Start($psi)
@@ -187,6 +196,8 @@ try {
     $real = [ordered]@{
         'run-ok'      = "    [Step(1, `"Stream`")] public void Stream(Ctx ctx) { for (var i = 1; i <= 4; i++) { ctx.Log(`"[real-run `" + i + `"/4]`"); System.Threading.Thread.Sleep(400); } }`r`n    [Step(2, `"Bye`")] public void Bye(Ctx ctx) { ctx.Log(`"[real-run bye]`"); }"
         'run-fail'    = "    public void Run(Ctx ctx) { ctx.Fail(`"Contoso check failed`"); }"
+        # ctx.Expect (spec 5, 8.4): step 1 makes two checks, the second fails; step 2 is skipped; the cleanup's check holds.
+        'run-checks'  = "    [Step(1, `"Assert`")] public void Assert(Ctx ctx) { ctx.Expect(true, `"a child outbox appears`"); ctx.Expect(false, `"the child targets Outlook`"); ctx.Log(`"[checks] went on`"); }`r`n    [Step(2, `"Report`")] public void Report(Ctx ctx) { ctx.Log(`"[checks] report`"); }`r`n    [Cleanup] public void Clean(Ctx ctx) { ctx.Expect(true, `"nothing left behind`"); }"
         'run-blocked' = "    public void Run(Ctx ctx) { ctx.Service.Execute(new OrganizationRequest(`"PublishAllXml`")); }"
         'run-busy'    = "    public void Run(Ctx ctx) { for (var i = 0; i < 30; i++) { if (i % 10 == 0) ctx.Log(`"[real-wait `" + i + `"]`"); ctx.CheckCancel(); System.Threading.Thread.Sleep(100); } }"
         'run-wait'    = "    public void Run(Ctx ctx) { for (var i = 0; i < 600; i++) { if (i % 10 == 0) ctx.Log(`"[real-wait `" + i + `"]`"); ctx.CheckCancel(); System.Threading.Thread.Sleep(100); } }"
@@ -205,6 +216,9 @@ try {
     foreach ($n in $real.Keys) {
         Set-Content (Join-Path $work "$n.cs") "using Microsoft.Xrm.Sdk;`r`nusing XrmRun;`r`npublic class Checked : IScript`r`n{`r`n    const string TargetEnv = `"dev`"; // @host`r`n$($real[$n])`r`n}" -Encoding UTF8
     }
+    # Scenarios (spec 4.6): three value sets of the same check; Outlook's fails. scenarios-bad sets a @host const on line 2.
+    Set-Content (Join-Path $work 'scenarios.cs') "using XrmRun;`r`n[Scenario(`"SharePoint`")]`r`n[Scenario(`"Outlook`", `"Target=Outlook`")]`r`n[Scenario(`"Slow flow`", `"TimeoutSec=300`")]`r`npublic class Outbox : IScript`r`n{`r`n    const string TargetEnv = `"dev`"; // @host`r`n    const int TimeoutSec = 120; // @param min=10 max=600`r`n    const string Target = `"SharePoint`"; // @param options=SharePoint|Outlook`r`n    [Step(1, `"Check`")] public void Check(Ctx ctx) { ctx.Log(`"[scenario] `" + Target + `" `" + TimeoutSec); ctx.Expect(Target == `"SharePoint`", `"the child targets SharePoint`"); }`r`n}" -Encoding UTF8
+    Set-Content (Join-Path $work 'scenarios-bad.cs') "using XrmRun;`r`n[Scenario(`"Prod check`", `"DryRun=false`")]`r`npublic class Outbox : IScript`r`n{`r`n    const string TargetEnv = `"dev`"; // @host`r`n    public void Run(Ctx ctx) { }`r`n}" -Encoding UTF8
     # Two connections (spec 8.1, 10.2): uat-hello.cs runs on the made-up Contoso UAT's pipe, logging 4 lines over 1.6 s.
     Set-Content (Join-Path $work 'uat-hello.cs') "using XrmRun;`r`npublic class Hello : IScript`r`n{`r`n    const string TargetEnv = `"uat`"; // @host`r`n    public void Run(Ctx ctx) { for (var i = 1; i <= 4; i++) { ctx.Log(`"[uat-run `" + i + `"/4]`"); System.Threading.Thread.Sleep(400); } }`r`n}" -Encoding UTF8
     foreach ($f in $disc, $discUat) { if (Test-Path $f) { Remove-Item $f -Force; Write-Host "Removed a stale $(Split-Path $f -Leaf) discovery file left by an earlier run." } }
@@ -236,7 +250,7 @@ try {
     Check 'discovery file: dev, its pipe, Contoso Dev, the fake URL, Dev, the XrmToolBox pid, started in the last 3 minutes' ($d -and $d.alias -eq 'dev' -and $d.pipe -eq "\\.\pipe\$pipeName" -and $d.connectionName -eq 'Contoso Dev' -and $d.url -eq $fakeUrl -and $d.tag -eq 'Dev' -and $d.pid -eq $ready.pid -and $started -gt [DateTime]::UtcNow.AddMinutes(-3)) "pid $($d.pid) vs $($ready.pid), started $started"
 
     Write-Host "`n-- ACL read-back (Windows PowerShell 5.1, client opens the pipe with READ_CONTROL) --"
-    $aclJson = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'read-pipe-acl.ps1') -Pipe $pipeName
+    $aclJson = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'read-pipe-acl.ps1') -Pipe $pipeName
     Write-Host "    $aclJson"
     $acl = $aclJson | ConvertFrom-Json
     $allow = @($acl.rules | Where-Object type -eq 'Allow'); $deny = @($acl.rules | Where-Object type -eq 'Deny')
@@ -274,6 +288,11 @@ try {
         $h = Run-Cli $sh @('run', (Join-Path $work 'run-fail.cs')); Show-Cli $h 4
         $r = ResultOf $h
         Check "[$sh] run with ctx.Fail -> exit 1, Failed with the message" ($h.Exit -eq 1 -and $r.status -eq 'Failed' -and $r.errors[0].message -eq 'Contoso check failed') "$($r.status): $($r.errors[0].message)"
+        $h = Run-Cli $sh @('run', (Join-Path $work 'run-checks.cs')); Show-Cli $h 8
+        $r = ResultOf $h
+        $checks = if ($r) { (@($r.checks) | ForEach-Object { "$(if ($null -eq $_.step -and $_.cleanup) { 'cleanup' } else { $_.step }) $($_.message) $($_.ok)" }) -join ', ' } else { '' }
+        $steps = if ($r) { (@($r.steps) | ForEach-Object { "$($_.n) $($_.status)" }) -join ', ' } else { '' }
+        Check "[$sh] run with a failing ctx.Expect -> exit 1, the step goes on then fails, the check lines stream, checks in the result" ($h.Exit -eq 1 -and $r.status -eq 'Failed' -and $r.errors[0].message -eq '1 of 2 checks failed: the child targets Outlook' -and $r.errors[0].step -eq 1 -and $steps -eq '1 Failed, 2 Skipped' -and $r.cleanup.status -eq 'Success' -and $checks -eq '1 a child outbox appears True, 1 the child targets Outlook False, cleanup nothing left behind True' -and (Text $h) -match ([string][char]0x2717 + ' the child targets Outlook') -and (Text $h) -match ([string][char]0x2713 + ' nothing left behind') -and (Text $h) -match '\[checks\] went on' -and (Text $h) -notmatch '\[checks\] report') "$($r.errors[0].message); steps $steps; checks $checks"
         $h = Run-Cli $sh @('run', (Join-Path $work 'broken.cs')); Show-Cli $h 4
         $r = ResultOf $h
         Check "[$sh] run of a compile error -> exit 2, CompileError with a run folder" ($h.Exit -eq 2 -and $r.status -eq 'CompileError' -and @($r.compileErrors)[0].code -eq 'CS1525' -and $r.runFolder) "$($r.status), folder $($r.runFolder)"
@@ -401,20 +420,58 @@ try {
         Check "[$sh] run -Quiet waiting for approval -> exit 0, the waiting line then the result line, nothing else" ($h.Exit -eq 0 -and $h.Lines.Count -eq 2 -and $h.Lines[0].text -eq '(waiting: approval)' -and (ResultOf $h).status -eq 'Success' -and $dlg.approved) "lines: $(($h.Lines.text | ForEach-Object { if ($_.Length -gt 40) { $_.Substring(0, 40) + '...' } else { $_ } }) -join ' | ')"
         $h = Run-Cli $sh @('run', (Join-Path $work 'ghost.cs'), '-Quiet'); Show-Cli $h 4
         Check "[$sh] run -Quiet with no bridge for its TargetEnv -> exit 10, still says why" ($h.Exit -eq 10 -and (Text $h) -match "no bridge is on for TargetEnv 'ghost'") ''
+        # Scenarios (spec 4.6, 8.2-8.4): validate lists them; -Scenario runs one with its values; -AllScenarios runs each in turn,
+        # Failed goes on, one summary result; -Scenario with -AllScenarios -> 10; a broken scenario -> 2.
+        $h = Run-Cli $sh @('validate', (Join-Path $work 'scenarios.cs'), '-Quiet'); Show-Cli $h 4
+        $r = ResultOf $h
+        Check "[$sh] validate lists the scenarios -> exit 0" ($h.Exit -eq 0 -and $r.status -eq 'Valid' -and (@($r.scenarios) -join ',') -eq 'SharePoint,Outlook,Slow flow') "$($r.status): $(@($r.scenarios) -join ',')"
+        $h = Run-Cli $sh @('run', (Join-Path $work 'scenarios.cs'), '-Scenario', 'Outlook'); Show-Cli $h 6
+        $r = ResultOf $h
+        $ran = if ($r.runFolder) { Join-Path $work ($r.runFolder + '/script.cs') } else { '' }
+        $copied = $ran -and (Test-Path $ran) -and (Get-Content $ran -Raw) -match 'const string Target = "Outlook";'
+        $file = (Get-Content (Join-Path $work 'scenarios.cs') -Raw) -match 'const string Target = "SharePoint";'
+        Check "[$sh] run -Scenario Outlook -> its values in the run (exit 1: its check fails), scenario in the result, folder -Outlook, the file unchanged" ($h.Exit -eq 1 -and $r.scenario -eq 'Outlook' -and $r.runFolder -match '-Outlook$' -and (Text $h) -match 'Scenario: Outlook' -and (Text $h) -match '\[scenario\] Outlook 120' -and $copied -and $file) "$($r.status) $($r.scenario) $($r.runFolder), script.cs has Outlook: $copied, file kept: $file"
+        $h = Run-Cli $sh @('run', (Join-Path $work 'scenarios.cs'), '-AllScenarios', '-Quiet'); Show-Cli $h 4
+        $r = ResultOf $h
+        $each = if ($r) { (@($r.scenarios) | ForEach-Object { "$($_.name) $($_.status)" }) -join ', ' } else { '' }
+        $folders = @($r.scenarios | Where-Object { $_.runFolder -match '-(SharePoint|Outlook|Slowflow)$' }).Count
+        Check "[$sh] run -AllScenarios -Quiet -> exit 1, the summary line alone, each scenario ran ($each)" ($h.Exit -eq 1 -and $h.Lines.Count -eq 1 -and $r.status -eq 'Failed' -and $each -eq 'SharePoint Success, Outlook Failed, Slow flow Success' -and $folders -eq 3 -and @($r.scenarios)[1].reason -eq '1 of 1 check failed: the child targets SharePoint') "lines $($h.Lines.Count), $($r.status), folders $folders, reason $(@($r.scenarios)[1].reason)"
+        $h = Run-Cli $sh @('run', (Join-Path $work 'scenarios.cs'), '-Scenario', 'Outlook', '-AllScenarios'); Show-Cli $h 2
+        Check "[$sh] -Scenario with -AllScenarios -> exit 10 with the usage" ($h.Exit -eq 10 -and (Text $h) -match 'not both' -and (Text $h) -match 'Usage') ''
+        $h = Run-Cli $sh @('run', (Join-Path $work 'scenarios.cs'), '-Scenario', 'Teams', '-Quiet'); Show-Cli $h 2
+        Check "[$sh] an unknown scenario -> exit 1, Failed naming the known ones" ($h.Exit -eq 1 -and (ResultOf $h).errors[0].message -eq 'The script has no scenario "Teams". Its scenarios: SharePoint, Outlook, Slow flow.') "$((ResultOf $h).errors[0].message)"
+        $h = Run-Cli $sh @('validate', (Join-Path $work 'scenarios-bad.cs'), '-Quiet'); Show-Cli $h 2
+        $e = @((ResultOf $h).compileErrors)
+        Check "[$sh] validate a scenario that sets a @host const -> exit 2, XR0003 on its line" ($h.Exit -eq 2 -and $e.Count -eq 1 -and $e[0].code -eq 'XR0003' -and $e[0].line -eq 2 -and $e[0].message -eq 'Scenario "Prod check" sets DryRun: a scenario sets @param consts only.') "$($e | ForEach-Object { "$($_.code) ($($_.line)) $($_.message)" })"
+        $h = Run-Cli $sh @('run', (Join-Path $work 'scenarios-bad.cs'), '-AllScenarios', '-Quiet'); Show-Cli $h 2
+        $r = ResultOf $h
+        Check "[$sh] run -AllScenarios of a broken scenario -> exit 2, nothing ran" ($h.Exit -eq 2 -and $h.Lines.Count -eq 1 -and $r.status -eq 'CompileError' -and @($r.scenarios).Count -eq 0) "$($r.status), scenarios $(@($r.scenarios).Count)"
     }
 
     # docs/AGENT.md (spec 17): the shipped samples through the CLI, run as the guide and the agent snippet write it
-    # (powershell -NoProfile -ExecutionPolicy Bypass -File "<cli>" validate|run <path>, as Start-Cli does), with the fields the guide reads.
+    # (powershell -NoProfile -ExecutionPolicy RemoteSigned -File "<cli>" validate|run <path>, as Start-Cli does), with the fields the guide reads.
+    # The samples folder is the tool's scripts folder in this check (SelfTest.BridgeScenario): the Outbox sample's
+    # "// @include helpers/OutboxFinders.cs" (spec 4.2) is relative to it.
     $sampleDir = Join-Path $work 'samples'
     New-Item -ItemType Directory $sampleDir -Force | Out-Null
-    Copy-Item (Join-Path $repo 'samples\scripts\*.cs') $sampleDir -Force
+    Copy-Item (Join-Path $repo 'samples\scripts\*') $sampleDir -Recurse -Force
+    $helperSha = (Get-FileHash (Join-Path $sampleDir 'helpers\OutboxFinders.cs') -Algorithm SHA256).Hash.ToLowerInvariant()
+    function Test-OutboxIncludes($r) { $i = @($r.includes); $i.Count -eq 1 -and $i[0].path -eq 'helpers/OutboxFinders.cs' -and $i[0].sha256 -eq $helperSha }
+    $numbersSha = (Get-FileHash (Join-Path $sampleDir 'helpers\AccountNumbers.cs') -Algorithm SHA256).Hash.ToLowerInvariant()
+    function Test-NumbersIncludes($r) { $i = @($r.includes); $i.Count -eq 1 -and $i[0].path -eq 'helpers/AccountNumbers.cs' -and $i[0].sha256 -eq $numbersSha }
+    Set-Content (Join-Path $sampleDir 'include-missing.cs') "// @include helpers/Missing.cs`r`nusing XrmRun;`r`npublic class IncludeMissing : IScript`r`n{`r`n    const string TargetEnv = `"dev`"; // @host`r`n    public void Run(Ctx ctx) { }`r`n}" -Encoding UTF8
     foreach ($sh in $shells.Keys) {
         Write-Host "`n-- [$sh] the samples, as docs/AGENT.md runs them --"
-        foreach ($n in @(@('MigrateAccounts', 5, 2), @('OutboxSharePointTest', 8, 2), @('CheckSalesRoles', 5, 2))) {
+        foreach ($n in @(@('MigrateAccounts', 5, 2), @('OutboxSharePointTest', 8, 2), @('CheckSalesRoles', 5, 2), @('AccountNumberPluginTest', 6, 2))) {
             $h = Run-Cli $sh @('validate', (Join-Path $sampleDir "$($n[0]).cs")); Show-Cli $h 3
             $r = ResultOf $h
-            Check "[$sh] AGENT.md: validate $($n[0]).cs -> exit 0, Valid, $($n[1]) consts, $($n[2]) steps, runFolder null" ($h.Exit -eq 0 -and $r.status -eq 'Valid' -and $r.constCount -eq $n[1] -and $r.stepCount -eq $n[2] -and $r.file -eq "samples/$($n[0]).cs" -and $null -eq $r.runFolder -and @($r.compileErrors).Count -eq 0) "$($r.status), consts $($r.constCount), steps $($r.stepCount)"
+            $includesOk = switch ($n[0]) { 'OutboxSharePointTest' { Test-OutboxIncludes $r } 'AccountNumberPluginTest' { (Test-NumbersIncludes $r) -and (@($r.scenarios) -join ',') -eq 'US,APAC' } default { @($r.includes).Count -eq 0 } }
+            Check "[$sh] AGENT.md: validate $($n[0]).cs -> exit 0, Valid, $($n[1]) consts, $($n[2]) steps, its includes, runFolder null" ($h.Exit -eq 0 -and $r.status -eq 'Valid' -and $r.constCount -eq $n[1] -and $r.stepCount -eq $n[2] -and $r.file -eq "samples/$($n[0]).cs" -and $null -eq $r.runFolder -and @($r.compileErrors).Count -eq 0 -and $includesOk) "$($r.status), consts $($r.constCount), steps $($r.stepCount), includes $(@($r.includes).path -join ', ')"
         }
+        $h = Run-Cli $sh @('validate', (Join-Path $sampleDir 'include-missing.cs')); Show-Cli $h 3
+        $r = ResultOf $h
+        $e = @($r.compileErrors)
+        Check "[$sh] validate of a missing @include -> exit 2, XR0004 on line 1" ($h.Exit -eq 2 -and $r.status -eq 'CompileError' -and $e.Count -eq 1 -and $e[0].code -eq 'XR0004' -and $e[0].line -eq 1 -and $e[0].message -eq '@include helpers/Missing.cs: no such file in the scripts folder.') "$($r.status): $(($e | ForEach-Object { "$($_.code) line $($_.line) $($_.message)" }) -join '; ')"
         $h = Run-Cli $sh @('run', (Join-Path $sampleDir 'MigrateAccounts.cs')); Show-Cli $h 6
         $r = ResultOf $h
         $steps = if ($r) { (@($r.steps) | ForEach-Object { "$($_.n) $($_.status)" }) -join ', ' } else { '' }
@@ -426,11 +483,23 @@ try {
         Check "[$sh] AGENT.md: run MigrateAccounts.cs -Step 2 -> exit 0, step 2 alone, from the State step 1 saved" ($h.Exit -eq 0 -and $steps -eq '1 Skipped, 2 Success' -and (Text $h) -notmatch 'No plan in State') $steps
         $h = Run-Cli $sh @('run', (Join-Path $sampleDir 'OutboxSharePointTest.cs')); Show-Cli $h 6
         $r = ResultOf $h
-        Check "[$sh] AGENT.md: run OutboxSharePointTest.cs (DryRun) -> exit 0, 1 simulated write, cleanup Always Success, no external send" ($h.Exit -eq 0 -and $r.status -eq 'Success' -and $r.writes.simulated -eq 1 -and $r.writes.real -eq 0 -and $r.cleanup.mode -eq 'Always' -and $r.cleanup.status -eq 'Success' -and $r.externalSends.count -eq 0 -and (Text $h) -match 'no child to wait for') "writes $($r.writes.real) real / $($r.writes.simulated) simulated, cleanup $($r.cleanup.mode) $($r.cleanup.status)"
+        $copy = if ($r.runFolder) { Join-Path $work ($r.runFolder + '/included/helpers/OutboxFinders.cs') } else { '' }
+        $copied = $copy -and (Test-Path $copy) -and (Get-FileHash $copy -Algorithm SHA256).Hash.ToLowerInvariant() -eq $helperSha
+        Check "[$sh] AGENT.md: run OutboxSharePointTest.cs (DryRun) -> exit 0, 1 simulated write, cleanup Always Success, no external send, its helper in includes and included/" ($h.Exit -eq 0 -and $r.status -eq 'Success' -and $r.writes.simulated -eq 1 -and $r.writes.real -eq 0 -and $r.cleanup.mode -eq 'Always' -and $r.cleanup.status -eq 'Success' -and $r.externalSends.count -eq 0 -and (Text $h) -match 'no child to wait for' -and (Test-OutboxIncludes $r) -and $copied) "writes $($r.writes.real) real / $($r.writes.simulated) simulated, cleanup $($r.cleanup.mode) $($r.cleanup.status), includes $(@($r.includes).path -join ', '), copy $copied"
         $h = Run-Cli $sh @('run', (Join-Path $sampleDir 'CheckSalesRoles.cs')); Show-Cli $h 8
         $r = ResultOf $h
         $steps = if ($r) { (@($r.steps) | ForEach-Object { "$($_.n) $($_.status)" }) -join ', ' } else { '' }
         Check "[$sh] AGENT.md: run CheckSalesRoles.cs -> exit 3, step 2's TryAs Blocked by Layer A while RunAs is off for bridge runs" ($h.Exit -eq 3 -and $r.status -eq 'Blocked' -and $r.blocked.layer -eq 'A' -and $r.blocked.rule -like 'RunAs is not allowed for bridge runs*' -and $steps -eq '1 Success, 2 Blocked' -and (Text $h) -match 'Unblock:') "steps $steps; $($r.blocked.layer): $($r.blocked.rule)"
+        # AGENT.md "Testing a flow or plugin": the file's values, then every scenario in one call, each run with its check.
+        $h = Run-Cli $sh @('run', (Join-Path $sampleDir 'AccountNumberPluginTest.cs'), '-Quiet'); Show-Cli $h 2
+        $r = ResultOf $h
+        $checks = (@($r.checks) | ForEach-Object { "$($_.step) $($_.ok) $($_.message)" }) -join '; '
+        Check "[$sh] AGENT.md: run AccountNumberPluginTest.cs -Quiet (DryRun) -> exit 0, the result alone, scenario null, its check, its helper in includes, cleanup Success" ($h.Exit -eq 0 -and $h.Lines.Count -eq 1 -and $r.status -eq 'Success' -and $null -eq $r.scenario -and $checks -eq '1 True the account got an id' -and (Test-NumbersIncludes $r) -and $r.cleanup.status -eq 'Success' -and $r.writes.real -eq 0) "lines $($h.Lines.Count), $($r.status), scenario '$($r.scenario)', checks [$checks]"
+        $h = Run-Cli $sh @('run', (Join-Path $sampleDir 'AccountNumberPluginTest.cs'), '-AllScenarios', '-Quiet'); Show-Cli $h 2
+        $r = ResultOf $h
+        $runs = (@($r.scenarios) | ForEach-Object { "$($_.name) $($_.status)" }) -join ', '
+        $runChecks = @(@($r.scenarios) | ForEach-Object { if ($_.runFolder) { $j = Get-Content (Join-Path $work ($_.runFolder + '/run.json')) -Raw | ConvertFrom-Json; "$($_.name):$(@($j.checks | Where-Object { $_.ok }).Count)/$(@($j.checks).Count):$($j.scenario)" } }) -join ' '
+        Check "[$sh] AGENT.md: run AccountNumberPluginTest.cs -AllScenarios -Quiet -> exit 0, the summary alone, US and APAC Success in their own folders, each run.json with its scenario and check" ($h.Exit -eq 0 -and $h.Lines.Count -eq 1 -and $r.status -eq 'Success' -and $runs -eq 'US Success, APAC Success' -and @($r.scenarios)[0].runFolder -like '*-US' -and @($r.scenarios)[1].runFolder -like '*-APAC' -and $runChecks -eq 'US:1/1:US APAC:1/1:APAC') "lines $($h.Lines.Count), $($r.status): $runs; checks $runChecks"
     }
 
     Write-Host "`n-- a stale discovery file (its process is gone) --"

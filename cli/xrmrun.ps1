@@ -1,11 +1,12 @@
-# powershell -NoProfile -ExecutionPolicy Bypass -File cli\xrmrun.ps1 status
+# powershell -NoProfile -ExecutionPolicy RemoteSigned -File cli\xrmrun.ps1 status
 # The agent CLI of XrmRun (spec 8.3): a named-pipe client for Windows PowerShell 5.1 and PowerShell 7 (pwsh -File works the same).
 #   xrmrun.ps1 validate <path> [-Quiet]
-#   xrmrun.ps1 run <path> [-All | -Step N] [-TimeoutSec 1800] [-Quiet]
+#   xrmrun.ps1 run <path> [-All | -Step N] [-Scenario <name> | -AllScenarios] [-TimeoutSec 1800] [-Quiet]
 #   xrmrun.ps1 status                       # lists the bridges of %LOCALAPPDATA%\XrmRun\bridges, live or stale
 # <path> may be relative to the current folder. The script's TargetEnv const (simple regex) names the bridge to use, the pipe
 # \\.\pipe\xrmrun-<alias>. Log lines print as they stream, a wait as "(waiting: approval)" or "(waiting: publishLock)", then the
-# result JSON as the final line, prefixed "XRMRUN-RESULT ". -Quiet leaves out the log lines (the run folder's log.txt keeps them
+# result JSON as the final line, prefixed "XRMRUN-RESULT ". -Scenario runs one of the script's [Scenario] value sets; -AllScenarios
+# runs each in turn and ends with one summary result, {"v":1,"status":...,"scenarios":[...]}. -Quiet leaves out the log lines (the run folder's log.txt keeps them
 # all) and prints the rest: the waiting lines, the result line and the CLI's own "xrmrun:" messages. Exit codes (spec 6.8): 0 Success or Valid, 1 Failed, 2 CompileError,
 # 3 Blocked, 4 Cancelled, 5 TimedOut (-TimeoutSec expired: the CLI closes the connection, which cancels the run in XrmRun at its
 # next safe point), 10 no result (no bridge for the alias, bridge unreachable or gone mid-run, script unreadable or without
@@ -16,12 +17,15 @@ param(
     [switch]$All,
     [Nullable[int]]$Step,
     [int]$TimeoutSec = 1800,
-    [switch]$Quiet
+    [switch]$Quiet,
+    [string]$Scenario,
+    [switch]$AllScenarios
 )
 $ErrorActionPreference = 'Stop'
 $bridgeDir = Join-Path $env:LOCALAPPDATA 'XrmRun\bridges'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$usage = 'Usage: xrmrun.ps1 validate <path> [-Quiet] | run <path> [-All | -Step N] [-TimeoutSec 1800] [-Quiet] | status'
+$usage = 'Usage: xrmrun.ps1 validate <path> [-Quiet] | run <path> [-All | -Step N] [-Scenario <name> | -AllScenarios] [-TimeoutSec 1800] [-Quiet] | status'
+$hasScenario = $PSBoundParameters.ContainsKey('Scenario')
 # This file stays ASCII (Windows PowerShell 5.1 reads a file without BOM as ANSI): non-ASCII characters are written as [char] codes.
 $arrow = [char]0x2192
 
@@ -71,6 +75,9 @@ function Invoke-Status {
 function Invoke-Request {
     if (-not $Path) { Write-Host "xrmrun: $Command needs a script path. $usage"; return 10 }
     if ($TimeoutSec -lt 1) { Write-Host "xrmrun: -TimeoutSec must be 1 or more (it is $TimeoutSec)."; return 10 }
+    if (($hasScenario -or $AllScenarios) -and $Command -ne 'run') { Write-Host "xrmrun: -Scenario and -AllScenarios go with run; validate checks every scenario. $usage"; return 10 }
+    if ($hasScenario -and $AllScenarios) { Write-Host "xrmrun: use -Scenario <name> or -AllScenarios, not both. $usage"; return 10 }
+    if ($hasScenario -and -not $Scenario.Trim()) { Write-Host "xrmrun: -Scenario needs a scenario's name. $usage"; return 10 }
     # Spec 8.2: the bridge takes full paths only. A relative one is relative to the current folder.
     try { $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Get-Location -PSProvider FileSystem).ProviderPath, $Path)) }
     catch { Write-Host "xrmrun: $Path isn't a valid path: $($_.Exception.Message)"; return 10 }
@@ -100,6 +107,9 @@ function Invoke-Request {
         $writer = New-Object System.IO.StreamWriter($pipe, $utf8)
         $writer.NewLine = "`n"; $writer.AutoFlush = $true
         $request = [ordered]@{ v = 1; cmd = $Command; path = $full; step = $(if ($Command -eq 'run') { $Step } else { $null }); all = ($Command -eq 'run' -and [bool]$All) }
+        # The scenario fields only when asked, so a run without them is the request XrmRun has always taken.
+        if ($hasScenario) { $request.scenario = $Scenario }
+        if ($AllScenarios) { $request.allScenarios = $true }
         $writer.WriteLine(($request | ConvertTo-Json -Compress))
 
         $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -126,7 +136,16 @@ function Invoke-Request {
             if ($line.StartsWith($resultPrefix, [System.StringComparison]::Ordinal) -and $line.EndsWith('}')) {
                 $raw = $line.Substring($resultPrefix.Length, $line.Length - $resultPrefix.Length - 1)
                 Write-Host "XRMRUN-RESULT $raw"
-                $status = $(try { [string]($raw | ConvertFrom-Json).status } catch { '' })
+                $parsed = $(try { $raw | ConvertFrom-Json } catch { $null })
+                $status = if ($parsed) { [string]$parsed.status } else { '' }
+                # An XrmRun older than scenarios ignores the scenario fields and runs the file's own values: that is no answer.
+                if ($parsed -and $parsed.runFolder) {
+                    $names = @($parsed.PSObject.Properties | ForEach-Object { $_.Name })
+                    if (($hasScenario -and $names -notcontains 'scenario') -or ($AllScenarios -and $names -notcontains 'scenarios')) {
+                        Write-Host "xrmrun: this XrmRun doesn't know scenarios, so it ran the file's own values. Update XrmRun, then retry."
+                        return 10
+                    }
+                }
                 if ($codes.ContainsKey($status)) { return $codes[$status] }
                 Write-Host "xrmrun: the result has an unknown status '$status'."
                 return 10

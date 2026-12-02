@@ -1,12 +1,18 @@
 namespace XrmRun.Core
 {
-    /// <summary>The first log line of every run: <c>Run &lt;runId&gt; → &lt;run folder&gt;</c> (spec 9).</summary>
+    /// <summary>
+    /// The first log line of every run: <c>Run &lt;runId&gt; → &lt;run folder&gt;</c>, or <c>Run &lt;runId&gt; · scenario &lt;name&gt; →
+    /// &lt;run folder&gt;</c> for a run of a scenario (spec 4.6, 9).
+    /// </summary>
     public static class RunHeader
     {
         const string Prefix = "Run ";
         const string Arrow = " → ";
+        const string ScenarioPart = " · scenario ";
 
-        public static string Format(string runId, string runFolder) => Prefix + runId + Arrow + runFolder;
+        /// <param name="scenario">The scenario the run takes; null for the file's own values.</param>
+        public static string Format(string runId, string runFolder, string scenario = null) =>
+            Prefix + runId + (scenario == null ? "" : ScenarioPart + scenario) + Arrow + runFolder;
 
         /// <summary>The run folder a header line names, or null when the line is not a header.</summary>
         public static string FolderOf(string line)

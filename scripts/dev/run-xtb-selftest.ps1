@@ -1,4 +1,4 @@
-# pwsh -File scripts\dev\run-xtb-selftest.ps1 -Scenario run      (run | round1 | round2 | oldlib | editor | alias | screenshots; add -TimeoutSec 180 if needed; -NoBuild tests the files in place)
+# pwsh -File scripts\dev\run-xtb-selftest.ps1 -Scenario run      (run | round1 | round2 | oldlib | editor | alias | screenshots | uiclicks; add -TimeoutSec 180 if needed; -NoBuild tests the files in place)
 # Self-test loop (ADR-0005): builds the XrmRun plugin (deploys to .xtb\root\Plugins), starts the TEST XrmToolBox minimized with
 # XRMRUN_SELFTEST=<scenario> and XRMRUN_FAKE_SERVICE=1, waits for .xtb\selftest\<scenario>.json (the XrmRun tool runs the
 # scenario and closes XrmToolBox), prints a summary. On timeout: window screenshots to .xtb\selftest\<scenario>-timeout*.png,
@@ -76,6 +76,11 @@
 # first above it; a click on the older one shows its log in the tab's log pane marked as a past run (header linked to its folder);
 # "Open the run folder" opens it (recorded, no window); the next run clears the mark; 55 run folders list 50 and "Show more",
 # then all 55. =history doesn't read the history again when a run ends (FAILS).
+# The "state and history per alias" case (spec 6.3, 10.3), after it: step 1 on Contoso Dev saves state@dev.json; the tab moves to
+# Contoso UAT, the TargetEnv fix writes uat, step 2 alone there sees no id; the history lists only the uat run, the All environments
+# box shown unticked; ticked, the dev run too, with alias and tag, marked as another tag, its log's band naming the other environment;
+# Reset state on uat deletes only state@uat.json; another tab shows the box unticked, the first one ticked again. =historyalias lists
+# every alias's runs unticked too (FAILS).
 # The "explorer" case (spec 10.1, 10.3), before it: the Explorer shows the repo folder (scripts written before, no .xrmrun); files
 # created on disk show (a burst read at most three times), one under bin never; a file and a folder renamed move; search keeps the
 # matching file names and says when none does; a click opens a tab, a second one shows it again; the connections list Contoso Dev
@@ -88,6 +93,12 @@
 # Settings > General shows the CLI and XrmRun.Abstractions.dll there, the Copy buttons copy them (to the test, not the clipboard), the
 # agent snippet holds the guide's and the skill's paths, the commands, the template path and the dotnet build line, and its status command run from %TEMP% exits 0.
 # Set XRMRUN_SELFTEST_BREAK=agentpaths to look for them in Plugins\ instead (the case then FAILS, as expected).
+# Before the start this script puts the download mark (Zone.Identifier) on every cli file and sets no policy for XrmToolBox: the case
+# expects the marks gone and the status command (which sets -ExecutionPolicy RemoteSigned for itself, nothing looser) to exit 0. Set
+# XRMRUN_SELFTEST_BREAK=downloadmark to keep the marks (the case then FAILS, as expected).
+# The "tool logo" case: the export metadata's SmallImageBase64 and BigImageBase64 decode as 32 x 32 and 80 x 80 PNGs, XrmToolBox's
+# Plugins\manifest.json holds the same images and BackgroundColor, and the tab icon is set at the small icon size. Set
+# XRMRUN_SELFTEST_BREAK=logo to read SmallImageBase64 as null (the case then FAILS, as expected).
 # Cases that wait for a log line wait until it shows (bounded), never a fixed delay.
 # The run scenario also runs a 3-step script (the Steps tab must show each status live) and clicks step 3's Run button (only step 3
 # may run). Set XRMRUN_SELFTEST_BREAK=steps to run every step instead of clicking (the "Run button of step 3" case then FAILS, as expected).
@@ -112,6 +123,20 @@
 # The cleanup case cancels a step after 3 real creates: the [Cleanup] method must still run (the Cancel button is offered again for
 # it), delete the 3 records with DeleteTracked, and show in the Steps tab's cleanup row. Set XRMRUN_SELFTEST_BREAK=cleanup to leave
 # out the [Cleanup] attribute (the case then FAILS, as expected).
+# The ctx.Expect checks case makes three checks in step 2, one failing, and one in the cleanup: step 2 Failed with "1 of 3 checks
+# failed", the tick and cross log lines in the success and error colours, "2/3 checks" and its list in the Steps tab, run.json checks. Set
+# XRMRUN_SELFTEST_BREAK=checks to show no checks in the Steps tab (the case then FAILS, as expected).
+# The @include cases run a script that pulls in helpers\IncludeFinders.cs from the scripts folder (the log names it, run.json lists it
+# with its sha256, the run folder copies it under included\), then one whose @include names a missing file (CompileError, XR0004 on
+# line 1). Set XRMRUN_SELFTEST_BREAK=include to leave the first script's @include line out (that case then FAILS, as expected).
+# The "log order" case holds back the post that shows a run's log lines 300 ms and runs a script that ends CompileError: the run
+# header must still be the first line, the error under it. Set XRMRUN_SELFTEST_BREAK=logorder to let the run's end add its errors
+# without first showing the lines still on their way (the error then comes first and the case FAILS, as expected).
+# The "scenarios" case opens a script with three scenarios: the Params dropdown, Outlook picked (its consts marked and disabled, the
+# file's bytes unchanged), a run of it (header, run folder and history row name it), Run all scenarios (status line "Scenario 2/3",
+# then "Failed, 3 scenarios: 2 passed, 1 failed", a history row each with its checks, the filter), Reset state on Outlook
+# only, the same series over the bridge, and a scenario renamed in the buffer. Set XRMRUN_SELFTEST_BREAK=scenarios to drop the pick
+# (the case then FAILS, as expected).
 # The Params case opens a script with a BOM and CRLF, changes a toggle and a number in the Params tab (the clean file must change
 # at once, only in those literals), types a quote (refused inline), picks a fake user (the email is stored), then checks a dirty
 # buffer is not saved and an outside change asks (dirty) or reloads (clean). Set XRMRUN_SELFTEST_BREAK=params to skip the toggle
@@ -128,8 +153,32 @@
 # C:\contoso-scripts, made for the run and deleted after; it must not exist yet), a folder whose path names no user, since the log's
 # first line shows the run folder in full. The tool restores XrmToolBox's window without taking focus (it shows on screen for about
 # 20 s), prints it per picture, and refuses a picture whose texts name the user. On PASS the pictures replace docs\images\*.png.
+# The uiclicks scenario (spec 10.10) runs with XRMRUN_UI_TIMING=1, so the debug traces are on (written to .xtb\selftest\traces). It
+# restores XrmToolBox's window without taking focus (it shows on screen for about a minute) and, with two script tabs open and again
+# with six, clicks by code four times through the Run menu, the run history's menu, the connection and Scenario dropdowns, each side
+# pane tab, each script tab, the Explorer, the run history, the Settings window (shown without focus) and each pane's splitter (drag
+# of 6 moves, its drop 40 px further timed alone, fold and unfold by the chevron; mouse messages sent to the splitter's own window). It prints each action's first
+# and warm (median of the later rounds) time, from the call to its repaint, and fails when a warm time is over 100 ms (a dropdown's
+# counted from a plain Windows dropdown timed beside it, whose slide animation is Windows' own), a new tab over 150 ms, or the
+# first Policy tab show over 300 ms. It also checks
+# the trace: a slow handler and its stall, a stall outside XrmRun, the header, the first uses, Copy traces, and that no connection
+# name, URL, script text or user shows in it. The trace's lines and the UI thread's stalls (with stack samples) are printed too.
+# Set XRMRUN_SELFTEST_BREAK=slowclick to hold the side pane's tab switch handler 200 ms (its warm time then FAILS, as expected),
+# =noprewarm to leave the Policy pane's making to its first show (the first Policy show check then FAILS), or =settingslayout to lay
+# the Settings window out again each time it is shown (about 85 ms instead of 30: slower, still under the limit). The run scenario's "Policy and APIs first show" case (spec 10.5) opens a new tab,
+# changes the fake's policy and runs a script before either pane is built, then shows each first: they show the policy as it is
+# now, locked during the run. Set XRMRUN_SELFTEST_BREAK=firstshow to build them showing no connection (the case FAILS). The
+# run scenario's "debug traces off" case checks no trace is recorded without the setting; the alias scenario ticks Debug traces in
+# the Settings window and expects it back, with a trace file, after the restart.
+# The run scenario's "panes" case (spec 10.1), last but one, restores the window without focus and drives the splitters of the
+# Explorer, the side pane and the log with mouse and key messages sent to their own windows: drag (nothing resizes before the drop),
+# chevron fold, Enter unfold, a drag past half the minimum folds, an arrow key, a double-click reset, another tab showing the same
+# sizes, the layout saved with the settings, a saved size larger than the window shown smaller, and a run with the side pane folded
+# showing its lock bar and status line. alias-save saves a layout (Explorer 9000 px, side pane folded, log 200 px) and alias-check
+# expects it back after the restart, the Explorer shown as wide as the window lets it. Set XRMRUN_SELFTEST_BREAK=panes to keep a
+# tab shown with the sizes it had (the panes case then FAILS, as expected).
 param(
-    [Parameter(Mandatory)][ValidateSet('round1', 'round2', 'oldlib', 'editor', 'run', 'alias', 'screenshots')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('round1', 'round2', 'oldlib', 'editor', 'run', 'alias', 'screenshots', 'uiclicks')][string]$Scenario,
     [int]$TimeoutSec = 120,
     [string]$ScreenshotRepo = 'C:\contoso-scripts',
     # Skip the build and deploy: test the XrmRun files the test copy holds, such as a package installed by check-package.ps1.
@@ -203,7 +252,7 @@ try {
         if (Test-Path $ScreenshotRepo) { throw "$ScreenshotRepo already exists: pick another -ScreenshotRepo (it is deleted after the run)." }
         New-Item -ItemType Directory (Join-Path $ScreenshotRepo 'scripts') -Force | Out-Null
         $madeScreenshotRepo = $true
-        Copy-Item (Join-Path $repo 'samples\scripts\*.cs') (Join-Path $ScreenshotRepo 'scripts')
+        Copy-Item (Join-Path $repo 'samples\scripts\*') (Join-Path $ScreenshotRepo 'scripts') -Recurse
         $env:XRMRUN_SCREENSHOT_REPO = $ScreenshotRepo
     }
     $allOk = $true
@@ -212,6 +261,16 @@ try {
     $env:XRMRUN_SELFTEST = $phase
     if ($Scenario -eq 'alias') { Remove-Item Env:XRMRUN_FAKE_SERVICE -ErrorAction SilentlyContinue } else { $env:XRMRUN_FAKE_SERVICE = '1' }
     $env:XRMRUN_FORCE_STOP_DELAY_MS = '1500'
+    if ($Scenario -eq 'run') {
+        # The "agent CLI in Settings" case: every cli file gets the download mark of a downloaded file. The snippet's status
+        # command sets RemoteSigned for its own process, which refuses a marked script: XrmRun must remove the marks for it to run.
+        foreach ($f in Get-ChildItem (Join-Path $plugins 'XrmRun\cli') -File -Recurse) {
+            Set-Content -LiteralPath $f.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+        }
+    }
+    # No policy through the environment: the snippet's command must run as is on this machine's policy (Restricted by default).
+    Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
+    if ($Scenario -eq 'uiclicks') { $env:XRMRUN_UI_TIMING = '1' } else { Remove-Item Env:XRMRUN_UI_TIMING -ErrorAction SilentlyContinue }
     $p = Start-Process $exe -ArgumentList "/overridepath:`"$(Join-Path $repo '.xtb\root')`"", '/plugin:"XrmRun"' -WindowStyle Minimized -PassThru
     Write-Host "Started test XrmToolBox pid $($p.Id), waiting up to $TimeoutSec s..."
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -284,6 +343,22 @@ try {
             foreach ($c in $r.extra.alias) { Write-Host ("{0} {1}: {2}" -f $(if ($c.ok) { 'ok  ' } else { 'FAIL' }), $c.check, $c.detail); if (-not $c.ok) { $ok = $false } }
             if (@($r.extra.alias).Count -eq 0) { $ok = $false }
         }
+        if ($Scenario -eq 'uiclicks') {  # UI timings with the debug traces on
+            Write-Host ("waited {0} ms for XrmToolBox's start-up work (worst gap {1} ms) before the clicks" -f $r.extra.uiclicksIdle.watchedMs, $r.extra.uiclicksIdle.uiMaxGapMs)
+            Write-Host ('{0,-8} {1,-36} {2,8} {3,8} {4,8}  times (ms)' -f 'tabs', 'action', 'first', 'warm', 'max')
+            foreach ($a in @($r.extra.uiclicksActions) | Sort-Object phase, @{ Expression = { [int]$_.warmMs }; Descending = $true }) {
+                $over = if ($null -ne $a.overReferenceMs) { "  ($($a.overReferenceMs) ms more than the plain one)" } else { '' }
+                Write-Host ('{0,-8} {1,-36} {2,8} {3,8} {4,8}  {5}{6}{7}' -f $a.phase, $a.action, $a.firstMs, $a.warmMs, $a.maxMs, (@($a.times) -join ' '), $over, $(if ($a.ok) { '' } else { '  FAIL' }))
+            }
+            foreach ($s in @($r.extra.uiclicksStalls) | Where-Object { $_ }) {
+                Write-Host ("UI stall {0} ms at +{1} ms, in XrmRun: {2} ({3}); top frames:" -f $s.gapMs, $s.atMs, $s.inXrmRun, $s.xrmRunFrame)
+                @($s.frames) | Select-Object -First 10 | ForEach-Object { Write-Host "    $_" }
+            }
+            Write-Host 'trace:'
+            @($r.extra.uiclicksTrace) | ForEach-Object { Write-Host "  $_" }
+            foreach ($c in $r.extra.uiclicks) { Write-Host ("{0} {1}: {2}" -f $(if ($c.ok) { 'ok  ' } else { 'FAIL' }), $c.check, $c.detail); if (-not $c.ok) { $ok = $false } }
+            if (@($r.extra.uiclicks).Count -lt 8) { $ok = $false }
+        }
         if ($Scenario -eq 'screenshots') {
             foreach ($c in $r.extra.screenshots) { Write-Host ("{0} {1}: {2}" -f $(if ($c.ok) { 'ok  ' } else { 'FAIL' }), $c.check, $c.detail); if (-not $c.ok) { $ok = $false } }
             if (@($r.extra.screenshots).Count -lt 4) { $ok = $false }
@@ -307,6 +382,7 @@ finally {
     Remove-Item Env:XRMRUN_SELFTEST -ErrorAction SilentlyContinue
     Remove-Item Env:XRMRUN_FAKE_SERVICE -ErrorAction SilentlyContinue
     Remove-Item Env:XRMRUN_FORCE_STOP_DELAY_MS -ErrorAction SilentlyContinue
+    Remove-Item Env:XRMRUN_UI_TIMING -ErrorAction SilentlyContinue
     Remove-Item Env:XRMRUN_SCREENSHOT_REPO -ErrorAction SilentlyContinue
     $left = Get-TestXtb
     if ($left) {

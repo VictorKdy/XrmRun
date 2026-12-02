@@ -50,6 +50,9 @@ namespace XrmRun.Host.Consts
         /// <summary>The only values the host const <paramref name="name"/> may take, or null when any value of its type goes.</summary>
         public static IReadOnlyList<string> AllowedValues(string name) => All.TryGetValue(name, out var found) && found.Allowed.Length > 0 ? found.Allowed : null;
 
+        /// <summary>True for the name of a reserved host const (spec 4.3).</summary>
+        public static bool IsReserved(string name) => All.ContainsKey(name);
+
         /// <summary>Why a const line breaks the host const rules, or null when it doesn't.</summary>
         public static string Check(string name, ConstTag tag, ConstType type, object value)
         {
@@ -85,7 +88,7 @@ namespace XrmRun.Host.Consts
         }
 
         // Safe as a folder name: path characters and ".." stripped, no leading or trailing dot or space (spec 4.3, 9).
-        static string Sanitise(string name)
+        internal static string Sanitise(string name)
         {
             var invalid = Path.GetInvalidFileNameChars();
             return new string(name.Where(c => !invalid.Contains(c)).ToArray()).Replace("..", "").Trim(' ', '.');

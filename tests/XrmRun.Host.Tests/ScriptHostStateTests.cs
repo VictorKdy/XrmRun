@@ -17,10 +17,21 @@ namespace XrmRun.Host.Tests
 
         public void Dispose() => Directory.Delete(_repo, true);
 
-        string StatePath => Path.Combine(_repo, ".xrmrun", "runs", "Outbox", "state.json");
+        string ScriptFolder => Path.Combine(_repo, ".xrmrun", "runs", "Outbox");
+        string StatePath => Path.Combine(ScriptFolder, "state@dev.json");
 
         RunResult RunScript(string source, int? step = null, Action<IReadOnlyList<StepResult>> onSteps = null) =>
             ScriptHost.Run(new RunRequest(TestScripts.TargetingDev(source), _repo) { Alias = "dev", Service = TestTarget.Service(), Step = step, OnSteps = onSteps });
+
+        // A run on another alias: the script's TargetEnv names it, as a run there needs.
+        RunResult RunOn(string alias, string source, int? step = null, string scenario = null) =>
+            ScriptHost.Run(new RunRequest(source.Replace("    [Step(1,", "    const string TargetEnv = \"" + alias + "\"; // @host\n    [Step(1,"), _repo)
+            { Alias = alias, Service = TestTarget.Service(), Step = step, Scenario = scenario });
+
+        // The script with these scenarios, each setting its Target @param (the file's own value: none).
+        static string WithScenarios(string source, params string[] names) =>
+            source.Replace("public class Outbox", string.Concat(names.Select(n => "[Scenario(\"" + n + "\", \"Target=" + n + "\")]\n")) + "public class Outbox")
+                .Replace("    [Step(1,", "    const string Target = \"none\"; // @param\n    [Step(1,");
 
         // The script's own lines, without the run folder header and the "Step n · title" lines.
         static string[] ScriptLines(RunResult result) => result.Log.Skip(1).Where(l => !l.StartsWith("Step ")).ToArray();
@@ -185,7 +196,7 @@ public class Outbox : IScript
 
             var result = RunScript(Steps("ctx.Log(\"arrange\");", ""));
 
-            Assert.StartsWith("state.json can't be read: ", result.Message);
+            Assert.StartsWith("state@dev.json can't be read: ", result.Message);
             Assert.EndsWith(" Reset state in the Steps tab to start again.", result.Message);
         }
 
@@ -231,11 +242,11 @@ public class Outbox : IScript
             var source = Steps("ctx.State[\"account\"] = \"Contoso\";", "ctx.Log(\"has account \", ctx.State.ContainsKey(\"account\"));");
             RunScript(source, step: 1);
 
-            var deleted = ScriptHost.ResetState(_repo, TestScripts.TargetingDev(source), null);
+            var deleted = ScriptHost.ResetState(_repo, TestScripts.TargetingDev(source), null, "dev");
             var existsAfterReset = File.Exists(StatePath);
             var result = RunScript(source, step: 2);
 
-            Assert.Equal(StatePath, deleted);
+            Assert.Equal(new[] { StatePath }, deleted);
             Assert.False(existsAfterReset);
             Assert.Equal(new[] { "has account False" }, ScriptLines(result));
         }
@@ -243,7 +254,126 @@ public class Outbox : IScript
         [Fact]
         public void ResetState_of_a_script_without_saved_state_deletes_nothing()
         {
-            Assert.Null(ScriptHost.ResetState(_repo, Steps("", ""), null));
+            Assert.Empty(ScriptHost.ResetState(_repo, Steps("", ""), null, "dev"));
+        }
+
+        // Spec 6.3 (P7-12): state is kept per alias, so a step run alone on one environment never reads the ids another saved.
+        [Fact]
+        public void A_step_run_alone_on_another_alias_starts_with_an_empty_state()
+        {
+            var source = Steps("ctx.State[\"accountId\"] = new Guid(\"3f2504e0-4f89-11d3-9a0c-0305e82c3301\");",
+                "ctx.Log(\"account \", ctx.State.ContainsKey(\"accountId\") ? ctx.State[\"accountId\"] : \"none\");");
+            RunOn("dev", source, step: 1);
+
+            var onProd = RunOn("prod", source, step: 2);
+            var onDev = RunOn("dev", source, step: 2);
+
+            Assert.Equal(new[] { "account none" }, ScriptLines(onProd));
+            Assert.Equal(new[] { "account 3f2504e0-4f89-11d3-9a0c-0305e82c3301" }, ScriptLines(onDev));
+            Assert.True(File.Exists(Path.Combine(ScriptFolder, "state@dev.json")));
+            Assert.False(File.Exists(Path.Combine(ScriptFolder, "state@prod.json")));
+        }
+
+        [Fact]
+        public void Two_aliases_running_the_same_script_keep_separate_state()
+        {
+            const string count = "ctx.State[\"runs\"] = ctx.State.ContainsKey(\"runs\") ? (int)ctx.State[\"runs\"] + 1 : 1; ctx.Log(\"runs \", ctx.State[\"runs\"]);";
+            var source = Steps(count, "");
+
+            RunOn("dev", source);
+            RunOn("dev", source);
+            var uat = RunOn("uat", source);
+            var dev = RunOn("dev", source);
+
+            Assert.Equal(new[] { "runs 1" }, ScriptLines(uat));
+            Assert.Equal(new[] { "runs 3" }, ScriptLines(dev));
+        }
+
+        [Fact]
+        public void Each_alias_and_scenario_has_its_own_state_file()
+        {
+            var source = WithScenarios(Steps("ctx.State[\"target\"] = Target;", ""), "Outlook", "Teams");
+
+            RunOn("dev", source);
+            RunOn("dev", source, scenario: "Outlook");
+            RunOn("uat", source, scenario: "Outlook");
+            RunOn("uat", source, scenario: "Teams");
+
+            Assert.Equal(new[] { "state.Outlook@dev.json", "state.Outlook@uat.json", "state.Teams@uat.json", "state@dev.json" },
+                Directory.GetFiles(ScriptFolder, "state*.json").Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
+            Assert.Equal("Teams", (string)JObject.Parse(File.ReadAllText(Path.Combine(ScriptFolder, "state.Teams@uat.json")))["target"]);
+            Assert.Equal("none", (string)JObject.Parse(File.ReadAllText(Path.Combine(ScriptFolder, "state@dev.json")))["target"]);
+        }
+
+        [Fact]
+        public void Alias_case_does_not_split_the_state()
+        {
+            const string count = "ctx.State[\"runs\"] = ctx.State.ContainsKey(\"runs\") ? (int)ctx.State[\"runs\"] + 1 : 1; ctx.Log(\"runs \", ctx.State[\"runs\"]);";
+            var source = Steps(count, "");
+
+            RunOn("Dev", source);
+            var second = RunOn("DEV", source);
+
+            Assert.Equal(new[] { "runs 2" }, ScriptLines(second));
+            Assert.Equal(new[] { "state@dev.json" }, Directory.GetFiles(ScriptFolder, "state*.json").Select(Path.GetFileName));
+        }
+
+        [Fact]
+        public void A_state_json_saved_before_state_was_kept_per_alias_is_never_read_and_the_log_names_it()
+        {
+            Directory.CreateDirectory(ScriptFolder);
+            var old = Path.Combine(ScriptFolder, "state.json");
+            File.WriteAllText(old, "{ \"accountId\": \"from another environment\" }");
+
+            var result = RunOn("prod", Steps("ctx.Log(\"account \", ctx.State.ContainsKey(\"accountId\") ? ctx.State[\"accountId\"] : \"none\");", ""));
+
+            Assert.Equal(RunStatus.Success, result.Status);
+            Assert.Equal(new[] { "account none" }, ScriptLines(result).Where(l => l.StartsWith("account ")));
+            var note = Assert.Single(result.Log, l => l.Contains(old));
+            Assert.Equal("Not read: " + old + " was saved before XrmRun kept state per alias, so it may hold another environment's values. Reset state or delete the file to remove it.", note);
+            Assert.Equal("{ \"accountId\": \"from another environment\" }", File.ReadAllText(old));
+        }
+
+        [Fact]
+        public void An_old_scenario_state_file_is_never_read_either()
+        {
+            var source = WithScenarios(Steps("ctx.Log(\"account \", ctx.State.ContainsKey(\"accountId\") ? ctx.State[\"accountId\"] : \"none\");", ""), "Outlook");
+            Directory.CreateDirectory(ScriptFolder);
+            var old = Path.Combine(ScriptFolder, "state.Outlook.json");
+            File.WriteAllText(old, "{ \"accountId\": \"from another environment\" }");
+
+            var result = RunOn("dev", source, scenario: "Outlook");
+
+            Assert.Contains("account none", result.Log);
+            Assert.Single(result.Log, l => l.StartsWith("Not read: " + old + " ", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void ResetState_deletes_only_the_aliass_file_of_that_scenario_and_the_old_file_of_that_scenario()
+        {
+            Directory.CreateDirectory(ScriptFolder);
+            var files = new[] { "state@dev.json", "state@uat.json", "state.Outlook@dev.json", "state.json", "state.Outlook.json" };
+            foreach (var file in files) File.WriteAllText(Path.Combine(ScriptFolder, file), "{}");
+            var source = Steps("", "");
+
+            var plain = ScriptHost.ResetState(_repo, source, null, "DEV");
+            var outlook = ScriptHost.ResetState(_repo, source, null, "dev", scenario: "Outlook");
+
+            Assert.Equal(new[] { Path.Combine(ScriptFolder, "state@dev.json"), Path.Combine(ScriptFolder, "state.json") }, plain);
+            Assert.Equal(new[] { Path.Combine(ScriptFolder, "state.Outlook@dev.json"), Path.Combine(ScriptFolder, "state.Outlook.json") }, outlook);
+            Assert.Equal(new[] { "state@uat.json" }, Directory.GetFiles(ScriptFolder, "state*.json").Select(Path.GetFileName));
+        }
+
+        [Fact]
+        public void An_alias_with_a_dot_and_a_scenario_never_share_a_state_file()
+        {
+            // "contoso.dev" without a scenario and "contoso" with scenario "dev": both read "state.contoso.dev.json" in a name without "@".
+            var source = WithScenarios(Steps("ctx.State[\"runs\"] = ctx.State.ContainsKey(\"runs\") ? (int)ctx.State[\"runs\"] + 1 : 1; ctx.Log(\"runs \", ctx.State[\"runs\"]);", ""), "contoso");
+
+            RunOn("contoso.dev", source);
+            var other = RunOn("dev", source, scenario: "contoso");
+
+            Assert.Contains("runs 1", other.Log);
         }
 
         [Fact]
@@ -255,7 +385,7 @@ public class Outbox : IScript
             var result = RunScript(Steps("ctx.Log(\"arrange\");", ""));
 
             Assert.Equal(RunStatus.Failed, result.Status);
-            Assert.StartsWith("state.json can't be read: ", result.Message);
+            Assert.StartsWith("state@dev.json can't be read: ", result.Message);
             Assert.EndsWith(" Reset state in the Steps tab to start again.", result.Message);
             Assert.Empty(ScriptLines(result));
             Assert.Equal(new[] { StepStatus.Skipped, StepStatus.Skipped }, result.Steps.Select(s => s.Status));

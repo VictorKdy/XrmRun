@@ -13,10 +13,12 @@ namespace XrmRun.Host
     {
         static readonly CompileDiagnostic[] NoCompileErrors = new CompileDiagnostic[0];
         static readonly StepResult[] NoSteps = new StepResult[0];
+        static readonly IncludedFile[] NoIncludes = new IncludedFile[0];
 
         ValidateResult(ValidateStatus status, ValidateRequest request, string scriptName, string message, int constCount, IReadOnlyList<StepResult> steps,
-            IReadOnlyList<CompileDiagnostic> compileErrors, BlockReason blocked)
+            IReadOnlyList<CompileDiagnostic> compileErrors, BlockReason blocked, IReadOnlyList<IncludedFile> includes)
         {
+            Includes = includes ?? NoIncludes;
             Status = status;
             Alias = request.Alias;
             Mode = request.Mode;
@@ -30,17 +32,17 @@ namespace XrmRun.Host
             Blocked = blocked;
         }
 
-        internal static ValidateResult Valid(ValidateRequest request, string scriptName, int constCount, IReadOnlyList<StepResult> steps) =>
-            new ValidateResult(ValidateStatus.Valid, request, scriptName, string.Empty, constCount, steps, NoCompileErrors, null);
+        internal static ValidateResult Valid(ValidateRequest request, string scriptName, int constCount, IReadOnlyList<StepResult> steps, IReadOnlyList<IncludedFile> includes) =>
+            new ValidateResult(ValidateStatus.Valid, request, scriptName, string.Empty, constCount, steps, NoCompileErrors, null, includes);
 
-        internal static ValidateResult CompileError(ValidateRequest request, string scriptName, IReadOnlyList<CompileDiagnostic> errors) =>
-            new ValidateResult(ValidateStatus.CompileError, request, scriptName, string.Empty, 0, NoSteps, errors, null);
+        internal static ValidateResult CompileError(ValidateRequest request, string scriptName, IReadOnlyList<CompileDiagnostic> errors, IReadOnlyList<IncludedFile> includes = null) =>
+            new ValidateResult(ValidateStatus.CompileError, request, scriptName, string.Empty, 0, NoSteps, errors, null, includes);
 
-        internal static ValidateResult Failed(ValidateRequest request, string scriptName, string reason) =>
-            new ValidateResult(ValidateStatus.Failed, request, scriptName, reason, 0, NoSteps, NoCompileErrors, null);
+        internal static ValidateResult Failed(ValidateRequest request, string scriptName, string reason, IReadOnlyList<IncludedFile> includes) =>
+            new ValidateResult(ValidateStatus.Failed, request, scriptName, reason, 0, NoSteps, NoCompileErrors, null, includes);
 
-        internal static ValidateResult BlockedBy(ValidateRequest request, string scriptName, BlockReason reason) =>
-            new ValidateResult(ValidateStatus.Blocked, request, scriptName, reason.Request == null ? reason.Rule : reason.Rule + ": " + reason.Request + ".", 0, NoSteps, NoCompileErrors, reason);
+        internal static ValidateResult BlockedBy(ValidateRequest request, string scriptName, BlockReason reason, IReadOnlyList<IncludedFile> includes) =>
+            new ValidateResult(ValidateStatus.Blocked, request, scriptName, reason.Request == null ? reason.Rule : reason.Rule + ": " + reason.Request + ".", 0, NoSteps, NoCompileErrors, reason, includes);
 
         public ValidateStatus Status { get; }
         public string Alias { get; }
@@ -59,6 +61,16 @@ namespace XrmRun.Host
         public IReadOnlyList<CompileDiagnostic> CompileErrors { get; }
         /// <summary>What a Blocked validate hit (TargetEnv, the code guard for the bridge, or a Layer A switch); null otherwise.</summary>
         public BlockReason Blocked { get; }
+        /// <summary>The files the script's <c>// @include</c> lines pulled in, in their order, once all could be read; empty otherwise (spec 4.2).</summary>
+        public IReadOnlyList<IncludedFile> Includes { get; }
+        /// <summary>The names of the script's scenarios, in file order (spec 4.6); empty when it has none, or for a CompileError.</summary>
+        public IReadOnlyList<string> Scenarios { get; private set; } = new string[0];
+
+        internal ValidateResult WithScenarios(IReadOnlyList<string> scenarios)
+        {
+            Scenarios = scenarios;
+            return this;
+        }
 
         /// <summary>The one-line outcome, as the status line and the CLI show it.</summary>
         public string Summary
@@ -67,7 +79,9 @@ namespace XrmRun.Host
             {
                 switch (Status)
                 {
-                    case ValidateStatus.Valid: return "Valid: " + Count(ConstCount, "const") + ", " + Count(Steps.Count, "step");
+                    case ValidateStatus.Valid:
+                        return "Valid: " + Count(ConstCount, "const") + ", " + Count(Steps.Count, "step") + (Includes.Count == 0 ? "" : ", " + Count(Includes.Count, "included file"))
+                            + (Scenarios.Count == 0 ? "" : ", " + Count(Scenarios.Count, "scenario"));
                     case ValidateStatus.CompileError: return "CompileError: " + Count(CompileErrors.Count, "error");
                     default: return Status + ": " + Message;
                 }
@@ -94,7 +108,7 @@ namespace XrmRun.Host
 
         /// <summary>
         /// The result a bridge client gets (spec 8.2, 8.4): run.json's fields that apply to a validate, with <c>constCount</c>,
-        /// <c>stepCount</c> and the steps (all Pending); <c>runFolder</c> null.
+        /// <c>stepCount</c>, the steps (all Pending) and the included files; <c>runFolder</c> null.
         /// </summary>
         public string ToJson() => JsonConvert.SerializeObject(new
         {
@@ -111,7 +125,9 @@ namespace XrmRun.Host
             steps = Steps.Select(s => new { n = s.Number, title = s.Title, status = s.Status.ToString() }),
             blocked = Blocked == null ? null : new { layer = Blocked.Layer.ToString(), rule = Blocked.Rule, category = Blocked.Category?.ToString(), request = Blocked.Request },
             errors = Status == ValidateStatus.Failed ? new[] { new { message = Message, step = (int?)null, type = RunErrorType.Fail.ToString(), exception = (string)null } } : new object[0],
-            compileErrors = CompileErrors.Select(e => new { code = e.Code, line = e.Line, column = e.Column, message = e.Message }),
+            compileErrors = CompileErrors.Select(RunFolder.CompileErrorJson),
+            includes = Includes.Select(RunFolder.IncludeJson),
+            scenarios = Scenarios,
             runFolder = (string)null
         });
     }

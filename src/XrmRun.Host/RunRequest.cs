@@ -56,8 +56,20 @@ namespace XrmRun.Host
         /// </summary>
         public string EnvironmentKey { get; set; }
 
-        /// <summary>The service the script talks to. Null when there is none: the run then fails with <see cref="NoServiceReason"/>.</summary>
+        /// <summary>
+        /// The service the script talks to. Null when there is none: the run then opens one through <see cref="OwnService"/>, else
+        /// fails with <see cref="NoServiceReason"/>.
+        /// </summary>
         public IOrganizationService Service { get; set; }
+
+        /// <summary>
+        /// Spec 6.4: the ways to open the run's own service instance when <see cref="Service"/> is null, tried in order on the run's
+        /// thread once the script compiled and passed its TargetEnv and Layer A switch checks; the first that gives a service (neither null nor a throw) is the run's. None does: the
+        /// run fails with <see cref="NoServiceReason"/>. The run disposes the service it opened (when it is <see cref="IDisposable"/>)
+        /// once it ended and no script of it survives a Force stop (spec 6.7). Never a way that returns a service XrmToolBox shares.
+        /// The log names the way that worked by its label, with how long it took to open.
+        /// </summary>
+        public IReadOnlyList<OwnServiceWay> OwnService { get; set; }
 
         /// <summary>
         /// The connection's Custom API cache (spec 7.2): a message the SDK table does not list is CustomAPI when the cache holds it, read
@@ -80,8 +92,20 @@ namespace XrmRun.Host
         /// <summary>The script file, or null for a buffer never saved. Its name without <c>.cs</c> is the ScriptName.</summary>
         public string ScriptPath { get; set; }
 
+        /// <summary>
+        /// The scripts folder (spec 10.3, Settings window), a full path: the script's <c>// @include</c> paths are relative to it
+        /// (spec 4.2). Null: the repo root.
+        /// </summary>
+        public string ScriptsRoot { get; set; }
+
         /// <summary>The one step to run (spec 6.2 step 6); null runs them all.</summary>
         public int? Step { get; set; }
+
+        /// <summary>
+        /// The scenario to run (spec 4.6): its values go into the copy compiled and the run folder's script.cs, never into the file.
+        /// Null runs the file's own values. A name the script doesn't declare fails the run, naming those it does.
+        /// </summary>
+        public string Scenario { get; set; }
 
         /// <summary>
         /// Asks the user for the Prod confirmation (spec 6.2 step 5, 10.7) and returns the text typed, or null for Cancel. Called on the
@@ -121,5 +145,14 @@ namespace XrmRun.Host
         /// script compiled, last Success, Failed, Blocked, Cancelled or Skipped. Never called for a script without [Cleanup].
         /// </summary>
         public Action<CleanupResult> OnCleanup { get; set; }
+
+        /// <summary>The same request with a Cancel of its own, for the next run of a series (spec 4.6): a <see cref="RunCancel"/> serves one run.</summary>
+        internal RunRequest WithCancel(RunCancel cancel) => new RunRequest(Source, RepoRoot)
+        {
+            Alias = Alias, Mode = Mode, Policy = Policy, ConnectionName = ConnectionName, WebUrl = WebUrl, EnvironmentKey = EnvironmentKey, Service = Service,
+            OwnService = OwnService, CustomApis = CustomApis, MessageOverrides = MessageOverrides, CsvSeparator = CsvSeparator, NoServiceReason = NoServiceReason, ScriptPath = ScriptPath,
+            ScriptsRoot = ScriptsRoot, Step = Step, Scenario = Scenario, ConfirmProd = ConfirmProd, Approve = Approve, ApprovalTimeout = ApprovalTimeout,
+            OnWaiting = OnWaiting, Cancel = cancel, OnLog = OnLog, OnSteps = OnSteps, OnCleanup = OnCleanup
+        };
     }
 }

@@ -64,7 +64,11 @@ Licence: MIT, personal open-source project. Private repo until v1 works, then th
 | Manual run | A run started by the user in XrmRun. |
 | Bridge run | A run requested through the bridge (normally by the agent). |
 | Alias | A short name per connection (`dev`, `stage`, `prod`), used by `TargetEnv` and the bridge. |
-| Run folder | `<runRoot>/<ScriptName>/runs/<runId>/`: everything one run produced. |
+| Run folder | `<runRoot>/<ScriptName>/<runId>/` (`<runId>-<scenario>/` for a run of a scenario): everything one run produced (§9). |
+| Check | One `ctx.Expect` result (✓ or ✗) recorded in a step or the cleanup. |
+| Included file | A `.cs` file of helper code (static helpers, small data types) that a script pulls in with a `// @include <path>` line at its top (§4.2). Also called a helper file. |
+| Scenario | A named set of `@param` values declared on the script class with `[Scenario]`, chosen per run, never written to the file (§4.6). `(file values)` is the file's own. |
+| Series | One run per scenario of a script, one after another, ending with one summary result (§4.6). |
 
 ---
 
@@ -97,7 +101,7 @@ Components:
 | `XrmRun.Plugin` | .NET Framework (the version XrmToolBoxPackage requires; see §14) | XrmToolBox tool: UI, host, and the bridge of each tab's connection (when it starts and stops, the toolbar state, what a request gets). net48, confirmed by the spike (§14). |
 | `XrmRun.Core` | netstandard2.0 | Message classifier, policy evaluation, run model, JSON contracts (the bridge protocol, §8.2, and its discovery file). Unit-tested and UI-free; no Roslyn, no Dataverse SDK. |
 | `XrmRun.Host` | net48 | Script host: const parser, compiler, runner, service wrapper, run-folder writer, behind one entry point (script source + alias + `IOrganizationService` → run result). Also the bridge server (`BridgeServer`: pipe, ACL, alias lock, discovery file, its own threads), tested with real pipes. Tested with an in-memory fake service; no UI, no XrmToolBox. |
-| `XrmRun.Abstractions` | netstandard2.0 | `IScript`, `Ctx`, `[Step]`, `[Cleanup]`. Referenced by scripts for IntelliSense and `dotnet build`. |
+| `XrmRun.Abstractions` | netstandard2.0 | `IScript`, `Ctx`, `[Step]`, `[Cleanup]`, `[Scenario]`. Referenced by scripts for IntelliSense and `dotnet build`. |
 | `xrmrun.ps1` | Windows PowerShell 5.1 and PowerShell 7 | Agent CLI: a named-pipe client. Nothing to compile. |
 
 ---
@@ -105,9 +109,9 @@ Components:
 ## 4. Script format
 
 ### 4.1 File rules
-- One `.cs` file contains one `public class` implementing `IScript`.
+- One `.cs` file contains one `public class` implementing `IScript`. It may pull in included files (§4.2), which hold helpers only.
 - UTF-8, with or without BOM. CRLF or LF. XrmRun preserves the existing BOM and line endings when it rewrites a const.
-- Any folder under the repo's scripts root. The explorer mirrors the folder structure.
+- Any folder under the repo's scripts root. The explorer mirrors the folder structure and shows an included file like any other `.cs`.
 - The file must also compile with `dotnet build` against `XrmRun.Abstractions` + the Dataverse SDK, so the agent can check it locally.
 
 ### 4.2 Const grammar
@@ -130,6 +134,20 @@ const <type> <Name> = <literal>; // @host|@param [key=value ...]
 | `type=env` | string | Dropdown of connection aliases (single value). |
 
 Parsing uses the Roslyn syntax tree: field declarations with `const` and a trailing single-line comment. Any line that doesn't match is ignored by the side pane, but compiled normally.
+
+**`@include` lines (ADR-0007).** A script shares helper code through included files, one `// @include <path>` line per file at the top of the script, before the first `using` or declaration:
+
+```csharp
+// @include helpers/OutboxFinders.cs
+using XrmRun;
+```
+
+- The path is relative to the scripts root (the Settings window's scripts folder, §11; the repo folder by default), with `/` or `\`, optionally in double quotes. It must name a `.cs` file inside the scripts root, as it really lands (junctions followed), outside any `.xrmrun`, `.git`, `bin` or `obj` folder, and not the script itself. Each file is included once.
+- An included file holds helper code only (static helper classes, small data types): no class implementing `IScript`, no `[Step]`, `[Cleanup]` or `[Scenario]`, no `@host` or `@param` const, and no `@include` line of its own (one level only).
+- Each broken rule is a `CompileError` with code `XR0004` and a plain message, on the `@include` line of the script (`@include helpers/Missing.cs: no such file in the scripts folder.`), or, for a rule the included file's content breaks, on that file's own line, with the file named (`compileErrors[].file`).
+- XrmRun reads each included file fresh from disk at every validate and run (no cache across runs) and compiles the script and its included files in one compilation; a compiler error in an included file names the file and its line. The editor shows an `@include` line as a comment.
+- An `// @include` comment anywhere else in the script is an error, so a prose comment must not start with `@include`.
+- `dotnet build` with the scripts csproj template (§4.1) needs nothing more: it compiles every `.cs` under the scripts folder.
 
 ### 4.3 Reserved `@host` consts
 
@@ -241,6 +259,27 @@ public class OutboxSharePointTest : IScript
 }
 ```
 
+### 4.6 Scenarios
+
+A script declares named sets of `@param` values, its **scenarios**, with `[Scenario]` attributes on its class (ADR-0006). A run picks one, or runs them all in turn:
+
+```csharp
+[Scenario("Outlook", "Target=Outlook", "TimeoutSec=300")]
+[Scenario("Slow flow", "TimeoutSec=600")]
+public class OutboxSharePointTest : IScript
+```
+
+- The shipped sample [samples/scripts/AccountNumberPluginTest.cs](samples/scripts/AccountNumberPluginTest.cs) declares two scenarios, checks with `ctx.Expect` (§5) and includes a helper file (§4.2).
+- The attribute is defined in `XrmRun.Abstractions`, so the file still compiles with `dotnet build` (§4.1). Its arguments are plain strings: the name, then `Name=value` pairs, each value written without quotes (`Target=Outlook`, `TimeoutSec=300`, `Verbose=true`).
+- A scenario sets `@param` consts only. Safety is read from the file: Layer A, the TargetEnv check, the Prod confirmation and the agent's report look at the `@host` consts as written, whatever the scenario.
+- The file's own values are the implicit scenario `(file values)`; a run without a scenario takes them.
+- XrmRun writes the chosen values into the copy it compiles and into the run folder's `script.cs` and `params.json`: the side pane's literal rewrite (§10.5), never on disk. The code guard (§7.6) needs no change: the values are literals of the const grammar.
+- Validate (§6.1) checks every scenario with the consts. A broken rule is a `CompileError` on the attribute's line: `XR0003` for a scenario rule (a `@host` const such as `DryRun` or `TargetEnv`: `Scenario "Prod check" sets DryRun: a scenario sets @param consts only.`; a name the script has no `@param` const for; the same const twice; a pair without `=`; an empty name, `(file values)`, or two names that differ only by case or by the characters the run folder name drops; arguments that aren't plain strings; `[Scenario]` on another class), `XR0001` for a value the const refuses, as for a value in the file (the wrong type, outside `min`/`max`, not one of the `options`: `Scenario "Slow flow": TimeoutSec=900 is outside min=10 max=600.`). Any of these ends every run of the script `CompileError`, whatever its scenario.
+- A run of a scenario names it in its first line (`Run <runId> · scenario Outlook → <run folder>`, §9) and logs `Scenario: Outlook · Target=Outlook, TimeoutSec=300` after it. A name the script doesn't declare (case counts) ends the run `Failed` before compiling, naming the scenarios it has (`The script has no scenario "Teams". Its scenarios: Outlook, Slow flow.`).
+- Each scenario has its own run folders (`<runId>-<scenario>`, §9) and its own state file on each alias (`state.<scenario>@<alias>.json`, §6.3), the name with path characters, `..` and spaces stripped (`Slow flow` gives `Slowflow`).
+
+**Series (all scenarios).** One run per scenario, in file order, one after another (`(file values)` is not one of them; a script without scenarios is refused: `This script has no scenarios.`, `Failed`, nothing runs). Every scenario, the `@include` lines and the compile are checked first: an error there runs nothing (`CompileError`, no run folder). Each run is a full run: its run folder, its cleanup, its state. A `Failed` run lets the series go on; a `Blocked`, `Cancelled` or `CompileError` one stops it, and the scenarios after it don't run. A manual series asks the Prod confirmation once, at the first run that needs it; its answer stands for the others (a refusal ends that run `Cancelled`, which stops the series). Bridge approvals (§7.3) are asked per run as usual; a refused one is `Blocked` and stops the series. The series' status is the status that stopped it (`Blocked`, `Cancelled`, `CompileError`), else `Failed` if any run failed, else `Success`; the CLI's exit code follows it (§6.8). Its log ends with `All scenarios: Failed · Outlook Failed, Slow flow Success`.
+
 ---
 
 ## 5. Script API (`Ctx`)
@@ -259,6 +298,7 @@ public class OutboxSharePointTest : IScript
 | `void Checkpoint(string label)` | Logs progress; stops here if Cancel was requested. |
 | `void CheckCancel()` | Same without the log line. |
 | `void Fail(string reason)` | Ends the run with `Failed` and the reason. |
+| `void Expect(bool condition, string message)` | Records a check and goes on: the log shows `✓ message` (success colour) or `✗ message` (error colour). When the step ends, if any of its checks failed, the step ends `Failed` with the reason `<n> of <m> checks failed: <first failed message>`, the later steps don't run, and the cleanup runs as usual. `Fail` still stops at once; an exception or `Fail` after a failed check gives the reason, and the checks stay listed. In `[Cleanup]`, a failed check makes the cleanup `Failed` (§6.8). Checks read what the script computed, so DryRun and the fake service change nothing. Listed in the Steps tab (§10.5) and run.json `checks` (§8.4). |
 | `void As(string user, Action<IOrganizationService> body)` | Runs `body` with CallerId = user (email or GUID) for every request of the run (`body` gets `ctx.Service`). Needs Layer A permission (RunAs allowed, the user in its allowed users when it lists any), else the run ends `Blocked` before the body runs. An unknown or disabled user fails the step. When `body` ends, even by an exception, the requests run as before; `As` calls nest. The log shows `As · <name> <email> · start` and `· end`. |
 | `TryResult TryAs(string user, Action<IOrganizationService> body)` | As `As`, but when Dataverse refuses a request for want of access (PrivilegeDenied, unManagedIdsAccessDenied, PrincipalPrivilegeDenied, AccessDenied) the body stops there and the result is `Denied`, with `Privilege` (the `prv…` name Dataverse's message gives; null for a record the user may not touch) and `Message`. Any other error fails the step, including CannotActOnBehalfOfAnotherUser (the connected user lacks `prvActOnBehalfOfAnotherUser`). |
 | `IReadOnlyList<string> RolesOf(string user)` | Names of the security roles given to the user directly (not through teams), sorted. Read as the connected user; an unknown user fails the step. |
@@ -275,33 +315,38 @@ The repo root is resolved by XrmRun (§11). XrmToolBox's own working folder is n
 ## 6. Execution model
 
 ### 6.1 Validate
-`validate` parses the script's consts and steps, checks the const grammar, compiles it, checks that `TargetEnv` names the alias, runs the code guard (§7.6) when the request comes from the bridge, then checks the `@host` consts against the connection's Layer A switches for that mode (§7.5), in the order a run checks them. The toolbar's Validate checks the editor buffer (even unsaved) against the tab's alias and the Manual switches, never guarded; a bridge validate reads the file from disk and checks it against the bridge's alias and the Bridge switches. The script is compiled but never loaded, so none of its code runs; nothing is sent to Dataverse and no run folder is made. The result is:
-- `Valid`, with the const and step counts (`constCount`, `stepCount`) and the steps a run would take, all `Pending`;
-- `CompileError`, with code, line, column and message for each error (`XR0001` for a const line, `XR0002` for a step rule, the compiler's own codes otherwise);
+`validate` parses the script's consts and steps, checks the const grammar, every scenario (§4.6) and the `@include` lines (§4.2), compiles it with its included files, checks that `TargetEnv` names the alias, runs the code guard (§7.6) when the request comes from the bridge, then checks the `@host` consts against the connection's Layer A switches for that mode (§7.5), in the order a run checks them. The toolbar's Validate checks the editor buffer (even unsaved) against the tab's alias and the Manual switches, never guarded; a bridge validate reads the file from disk and checks it against the bridge's alias and the Bridge switches. The script is compiled but never loaded, so none of its code runs; nothing is sent to Dataverse and no run folder is made. The result is:
+- `Valid`, with the const and step counts (`constCount`, `stepCount`), the steps a run would take, all `Pending`, the included files (`includes`, each with its path and sha256) and the scenarios' names (`scenarios`, in file order; also given with `Blocked` and `Failed`);
+- `CompileError`, with code, line, column and message for each error (`XR0001` for a const line or a scenario's value, `XR0002` for a step rule, `XR0003` for a scenario rule, `XR0004` for an `@include` rule, the compiler's own codes otherwise), and `file` for an error in an included file;
 - `Blocked`, by the TargetEnv check, the code guard or a Layer A switch (`blocked.layer` `TargetEnv`, `Guard` or `A`), with the message the run would give: `BypassPlugins` or `BypassFlows` while bypass isn't allowed, `RunAs` while RunAs isn't allowed or naming a user outside the allowed users;
 - `Failed`, when the source has no script class, no step and no `Run` method, or the bridge can't read the file.
 
-The bridge streams the outcome's log lines (each compile error, the block message, then the one-line summary such as `Valid: 3 consts, 2 steps`) before the result. The grid (which requests a run may send) stays a run-time check: a Valid result's log says `The category grid is checked when the script runs: a request in a Deny category still blocks it then.` before its summary. `ctx.As` and `ctx.TryAs` calls are checked when they run, too.
+The bridge streams the outcome's log lines (each compile error, the block message, then the one-line summary such as `Valid: 3 consts, 2 steps`, or `Valid: 3 consts, 2 steps, 1 included file, 2 scenarios`) before the result. The grid (which requests a run may send) stays a run-time check: a Valid result's log says `The category grid is checked when the script runs: a request in a Deny category still blocks it then.` before its summary. `ctx.As` and `ctx.TryAs` calls are checked when they run, too.
 
 ### 6.2 Run
-1. Resolve the source: a manual run uses the editor buffer, even if unsaved; a bridge run reads the file from disk.
+1. Resolve the source: a manual run uses the editor buffer, even if unsaved; a bridge run reads the file from disk. A run of a scenario (§4.6) writes the scenario's values into that source; the file and the buffer keep theirs.
 2. Create the run folder and lock the tab (§10.9). Every run, including a `CompileError` or `Blocked` one, gets its folder and `run.json`.
-3. Compile (cached by content hash).
+3. Read the included files from disk (§4.2), copy them to the run folder (§9), and compile the script with them (cached by content hash).
 4. Check `TargetEnv` against the connection's alias (exact match, ignoring case and surrounding spaces). A missing or different value ends the run as `Blocked` before any call is made.
 5. Check approvals: real writes in a manual run on a Prod-tagged connection need the typed confirmation (§10.7) before any step. A refused confirmation ends the run `Cancelled` before any step, with the reason "Prod confirmation refused" in the log and the status line. A bridge run is asked nothing before it starts (XrmRun can't know what a script will send): it pauses just before its first real request in an `Approval` category and waits for the user's answer in XrmRun (§7.3).
-6. Run the steps in order (all of them, or one with `--step N` / the step's Run button). Stop at the first failure, block or cancel. Remaining steps are `Skipped`.
+6. Run the steps in order (all of them, or one with `-Step N` / the step's Run button). Stop at the first failure, block or cancel. Remaining steps are `Skipped`.
 7. Run `[Cleanup]` according to `Cleanup`, whatever the status.
 8. Write `run.json` and `latest.json`, and unlock.
 
+A series of scenarios (§4.6) runs these steps once per scenario, in the same tab, which stays locked until the series ends.
+
 ### 6.3 State
-`ctx.State` is loaded from `<runRoot>/<ScriptName>/state.json` before the first step and saved after each step. This lets you run step 3 alone tomorrow with the IDs from step 2. The Steps tab has a "Reset state" button.
+`ctx.State` is loaded from `<runRoot>/<ScriptName>/state@<alias>.json` before the first step and saved after each step. This lets you run step 3 alone tomorrow with the IDs from step 2. The Steps tab has a "Reset state" button.
+- State is kept per alias: a run reads and writes only the state file of its own alias, the connection's (the bridge's for a bridge run, so `-Step 2` reads what step 1 saved on the same alias). Step 1 on `dev`, then step 2 alone on `prod`, starts step 2 with an empty state: ids saved on one environment never reach another. Two agents running the same script on two aliases keep separate files. The alias goes into the name sanitised like ScriptName and lowercased: alias case doesn't split state, as it doesn't split the bridge lock (§8.1).
+- Each scenario (§4.6) has its own state file per alias, `state.<scenario>@<alias>.json` (`state.Slowflow@dev.json` for `Slow flow`); `state@<alias>.json` is the file's own values'. So `-Step 2 -Scenario Outlook` reads what Outlook's step 1 saved on that alias, and runs of two scenarios never read each other's ids. The `@` appears once, so no alias with a dot and no scenario share a file. Reset state deletes the state file of the tab's alias and one scenario (the file values' by default).
+- A state file written before state was kept per alias (`state.json`, `state.<scenario>.json`) is never read, since it may hold another environment's ids. A run that finds the one of its scenario says once in its log where it is and that Reset state or deleting it removes it; Reset state deletes it with the alias's file. Nothing is moved or renamed.
 - After each step, `ctx.State` holds the values as read back from the JSON, so a step behaves the same alone or after the others. Types kept: string, bool, null, int, long, double, decimal, DateTime, Guid, EntityReference, lists and dictionaries of these; any other object comes back as a dictionary.
-- The save is all-or-nothing per step: a value that can't be saved fails the step, names the key, and keeps the previous state.json.
-- An unreadable state.json fails the run before step 1 and points to Reset state.
+- The save is all-or-nothing per step: a value that can't be saved fails the step, names the key, and keeps the previous state file.
+- An unreadable state file fails the run before step 1, names the file and points to Reset state.
 
 ### 6.4 Concurrency
 - One run per tab at a time. Several tabs may run in parallel (§10.1).
-- Each run uses its own service instance, never the `Service` XrmToolBox hands over (other tools share it, so XrmRun never sets CallerId or anything else on it). The Host sets CallerId only on a service that declares it can take one (`ICallerIdService`, which the run's own instance implements), sets it before each request once the run chose a user, and puts it back to the connected user when the run ends, so the next run on that instance never inherits it. A run that needs to impersonate on a service without it fails ("this connection's service can't send requests as another user"). XrmRun tries `CrmServiceClient.Clone()` first (Microsoft documents it for OAuth connections only; it may return null), then `ConnectionDetail.GetCrmServiceClient(forceNewService: true)`. If both fail, the run ends as `Failed` with "This connection type can't give XrmRun its own service; reconnect with OAuth." The spike checks which XrmToolBox connection types support each.
+- Each run uses its own service instance, never the `Service` XrmToolBox hands over (other tools share it, so XrmRun never sets CallerId or anything else on it). The Host sets CallerId only on a service that declares it can take one (`ICallerIdService`, which the run's own instance implements), sets it before each request once the run chose a user, and puts it back to the connected user when the run ends, so the next run on that instance never inherits it. A run that needs to impersonate on a service without it fails ("this connection's service can't send requests as another user"). XrmRun tries `CrmServiceClient.Clone()` first (Microsoft documents it for OAuth connections only; it may return null), then `ConnectionDetail.GetCrmServiceClient(forceNewService: true)`; the run logs the way that worked and how long it took to open, such as `Own service: Clone of the connection, opened in 2.1 s`. If both fail, the run ends as `Failed` with "This connection type can't give XrmRun its own service; reconnect with OAuth." The spike checks which XrmToolBox connection types support each.
 - Layer A settings are keyed by the id of the `ConnectionDetail` XrmToolBox hands over, never by a clone's id (`ConnectionDetail.Clone()` creates a new id).
 - Messages in the Solution category (import, export, publish) are serialised per environment through a queue inside XrmRun, the **publish lock**, because Dataverse rejects concurrent publishes. The environment is the connection's organization unique name, else its web address (case and a trailing slash don't count), never the alias: two aliases or two tabs on the same environment share one queue, across manual and bridge runs. Each real Solution request (or a batch or `ExecuteAsync` holding one) waits its turn, in the order they asked, and gives the lock to the next one as soon as it came back or failed. A queued request logs `Waiting for publish lock: <request> goes out once <request> of <ScriptName> ends (one Solution request at a time on this environment).`, then `Publish lock free: <request> goes out.`; a bridge client also gets `{"type":"waiting","reason":"publishLock"}` (§8.2). Cancel while it waits ends the run at once (nothing sent, nothing given back that the run did not hold). A Force stop waits for a request already sent (§6.7), so the lock goes on once that request came back; a surviving script never holds it, since every request it tries is refused first. A Solution write DryRun simulates takes no lock. The lock covers the request only: an `...Async` message (`ImportSolutionAsync`) answers once its job is queued, and the job runs on the server after the lock moved on.
 
@@ -333,7 +378,7 @@ The bridge streams the outcome's log lines (each compile error, the block messag
 | Status | Meaning | CLI exit code |
 |---|---|---|
 | `Success` | All steps (and cleanup) passed. | 0 |
-| `Failed` | Exception, `ctx.Fail`, or a Dataverse error. | 1 |
+| `Failed` | Exception, `ctx.Fail`, a failed `ctx.Expect` check, or a Dataverse error. | 1 |
 | `CompileError` | Compilation failed. | 2 |
 | `Blocked` | A Layer A rule, the TargetEnv check, the code guard or a refused approval stopped the run. | 3 |
 | `Cancelled` | Stopped by the user, a refused Prod confirmation (§10.7), or the approval timed out. | 4 |
@@ -341,6 +386,8 @@ The bridge streams the outcome's log lines (each compile error, the block messag
 | (none) | The bridge was unreachable or went away before its result, no live bridge exists for the alias, the script file can't be read or has no `TargetEnv`, or the CLI was called without what it needs (no path, an unknown command, `-TimeoutSec` below 1; arguments the bridge refuses, such as `-All` with `-Step`, give a `Failed` result instead). (An invalid `@host`/`@param` const is a `CompileError`, code `XR0001`, nothing compiled.) | 10 |
 
 `Valid` (the result of `validate`) exits with 0.
+
+A series of scenarios (§4.6) exits with the series' status: the status that stopped it (`Blocked` 3, `Cancelled` 4, `CompileError` 2: nothing ran, or a run did not compile), else `Failed` (1) if any run failed, else `Success` (0). The CLI's `TimedOut` (5) closes the whole series: the run in progress ends `Cancelled` and no later scenario runs. A script without scenarios gives `Failed` (1); `-Scenario` with `-AllScenarios` exits 10 with the usage.
 
 ---
 
@@ -434,9 +481,10 @@ The user may raise any value, including on Prod. Raising a Prod Bridge value abo
 - **Unrestricted code via bridge:** default off; see §7.6.
 
 ### 7.6 Code guard (bridge runs)
-Unless "Unrestricted code via bridge" is on, a bridge run is refused (`Blocked`, with the rule and the source line) if the script's semantic model references any of:
+Unless "Unrestricted code via bridge" is on, a bridge run is refused (`Blocked`, with the rule and the source line) if the semantic model of the script or of one of its included files (§4.2) references any of:
 - reflection: `System.Reflection` members other than `typeof` / `nameof`; `Activator`; `Assembly.Load*`
 - `System.Net` (HTTP, sockets)
+- `System.ServiceModel` (WCF channels, clients, bindings, hosts), but for its exceptions (`FaultException<OrganizationServiceFault>`, `CommunicationException`), `FaultCode`, `FaultReason`, `FaultReasonText` and `ExceptionDetail`
 - `System.Diagnostics.Process`
 - P/Invoke (`DllImport`), `AppDomain`, `System.Runtime.InteropServices.Marshal`
 - direct Dataverse clients: `ServiceClient`, `CrmServiceClient`, `OrganizationServiceProxy`, `OrganizationWebProxyClient` constructors
@@ -445,7 +493,7 @@ Unless "Unrestricted code via bridge" is on, a bridge run is refused (`Blocked`,
 
 - A reference is what Roslyn resolves a name to, so a type alias (`using P = System.Diagnostics.Process;`), `using static`, a namespace alias and `global::` lead to the same refusal. A `using` directive alone is no reference. Reflection also covers what reaches members or creates objects by name or by `Type` outside `System.Reflection`: `Type.InvokeMember`, `Type.GetType(name)`, `Type.GetTypeFrom*`, `Delegate.CreateDelegate` and `DynamicInvoke`, `TypeDescriptor`, `PropertyDescriptor`, `EventDescriptor`, `FormatterServices`; any reference to `System.Linq.Expressions` (an expression tree built by member name and compiled) is refused too. Reading a member's `Name` (`ex.GetType().Name`) is allowed. A class that derives from one of the Dataverse clients, or from their bases (`ServiceProxy`, `WebProxyClient`) and discovery siblings, counts as building one.
 - It applies to bridge validates and bridge runs, never to manual runs (Run or Validate in XrmRun). The switch is read from the policy runs follow: while the tag is only a guess, it is off.
-- The first refused reference in source order blocks, with the §7.3 message shape: `blocked.rule` is `<what> is not allowed in bridge runs`, `blocked.request` the source line (`line 12, Process.Start("notepad.exe")`, trimmed, without its final `;`, cut at 100 characters):
+- The first refused reference in source order blocks, with the §7.3 message shape: `blocked.rule` is `<what> is not allowed in bridge runs`, `blocked.request` the source line (`line 12, Process.Start("notepad.exe")`, trimmed, without its final `;`, cut at 100 characters; in an included file the file comes first: `helpers/Web.cs line 5, new WebClient().DownloadString(url)`). The script is checked first, then each included file in the order of its `@include` line:
 
 ```
 BLOCKED by the code guard — connection "Contoso Dev" (dev)
@@ -479,13 +527,14 @@ For a guarantee enforced by Dataverse rather than by XrmRun, connect XrmToolBox 
 ### 8.2 Protocol
 Newline-delimited JSON over the pipe, UTF-8 without BOM. One request per connection: the client sends one line, the bridge streams its lines back and closes the connection after the result.
 - Request: `{"v":1,"cmd":"validate"|"run","path":"<absolute path>","step":2|null,"all":true|false}`. `path` is the script's full path inside the repo folder (case and `..` don't matter; the repo folder itself is not a script). A run with neither `step` nor `all` runs every step; `step` starts at 1 and can't come with `"all":true`. Fields XrmRun doesn't know are ignored. A client that sends nothing within 30 s is dropped.
+- A `run` may add `"scenario":"<name>"` (one scenario, §4.6) or `"allScenarios":true` (a series), never both; the two fields are left out otherwise, so an older client's request is unchanged. An empty `scenario`, or both fields, is refused like any request XrmRun doesn't take. A `validate` ignores them: it checks every scenario. These optional fields don't change the protocol version: an XrmRun that predates them ignores them and runs the file's own values, which the CLI detects (§8.3).
 - Responses, streamed:
   - `{"type":"log","line":"..."}`
   - `{"type":"waiting","reason":"approval"|"publishLock"}`
   - `{"type":"result","result":{...run.json...}}`, always last
-- A request XrmRun doesn't take gets one `result` line and nothing else, never a crash: status `Failed`, the reason as the only `errors` entry (type `Fail`), `runFolder` null (no run happened, so no run folder), `mode` `Bridge`, `env` the bridge's alias, `file` the path or null. The reasons: an empty line or one that isn't one whole JSON object, `v` missing or not 1, `cmd` missing or unknown (case counts: `run`, not `Run`), no path, a path that isn't full or isn't valid, a path outside the repo folder or no repo folder set, a step below 1 or a step with `all`, a bridge that stopped meanwhile (switch off, alias or connection changed), an unexpected error in XrmRun. The CLI then exits 1.
+- A request XrmRun doesn't take gets one `result` line and nothing else, never a crash: status `Failed`, the reason as the only `errors` entry (type `Fail`), `runFolder` null (no run happened, so no run folder), `mode` `Bridge`, `env` the bridge's alias, `file` the path or null. The reasons: an empty line or one that isn't one whole JSON object, `v` missing or not 1, `cmd` missing or unknown (case counts: `run`, not `Run`), no path, a path that isn't full or isn't valid, a path outside the repo folder or no repo folder set, a step below 1 or a step with `all`, an empty `scenario` or a `scenario` with `allScenarios`, a bridge that stopped meanwhile (switch off, alias or connection changed), an unexpected error in XrmRun. The CLI then exits 1.
 - `validate` is answered as §6.1 says, and XrmRun's log gets one line for it: `[bridge] Validate · <path> · <outcome>`, in the log of the tab showing that file on the bridge's connection, else of the tab shown. A validate opens no tab.
-- `run` reads the file from disk and runs it as mode `Bridge` (§6.2) in the script tab showing that file on the bridge's connection, else in the untouched starter tab of that connection, else in a new tab opened on the file (§10.1). That tab is brought to the front unless the tab shown is another one with a run of its own in progress; a tab not shown runs and logs the same. The Bridge column, the Bridge Custom API overrides and the Bridge switches apply, the code guard (§7.6) runs after `TargetEnv` and before the script's code loads, and the Prod confirmation is never asked. Each log line goes to the client as it is written (without the `[bridge]` prefix XrmRun's log gives it, §10.8), then the `result` line carries the run's whole run.json (§8.4). A file that can't be read gets a `Failed` result as above.
+- `run` reads the file from disk and runs it as mode `Bridge` (§6.2) in the script tab showing that file on the bridge's connection, else in the untouched starter tab of that connection, else in a new tab opened on the file (§10.1). That tab is brought to the front unless the tab shown is another one with a run of its own in progress; a tab not shown runs and logs the same. The Bridge column, the Bridge Custom API overrides and the Bridge switches apply, the code guard (§7.6) runs after `TargetEnv` and before the script's code loads, and the Prod confirmation is never asked. Each log line goes to the client as it is written (without the `[bridge]` prefix XrmRun's log gives it, §10.8), then the `result` line carries the run's whole run.json (§8.4). A file that can't be read gets a `Failed` result as above. A series (`allScenarios`) streams each run's lines in turn, then the series' summary line, and its `result` line carries the series' summary (§8.4), not a run.json; the client leaving cancels the run in progress, which stops the series.
 - That file's tab busy with another run (manual or bridge) or with Reset state, or the Settings window open, makes the request wait (runs of other files go to their own tabs and don't wait): the client gets the log line `Waiting for the current run in XrmRun to end.` once, then the run starts when the tab is free. There is no queue order between several waiting requests. A bridge that stops while a request waits (switch off, alias or connection changed) refuses it.
 - A Solution request that waits for the publish lock (§6.4) sends `{"type":"waiting","reason":"publishLock"}` once per request that waits, after its `Waiting for publish lock: ...` log line.
 - A run that pauses for an approval (§7.3) sends `{"type":"waiting","reason":"approval"}` once per question, after the log line `Waiting for approval in XrmRun: <request> (category <Category>).`; the log then says the answer (`Approved in XrmRun: every <category> request of this run goes out.`, `Approval refused in XrmRun.`, `Approval timed out: no answer in XrmRun within 10 minutes.`) and the run goes on, ends `Blocked` or ends `Cancelled`.
@@ -494,11 +543,12 @@ Newline-delimited JSON over the pipe, UTF-8 without BOM. One request per connect
 ### 8.3 CLI: `xrmrun.ps1`
 ```
 xrmrun.ps1 validate <path> [-Quiet]
-xrmrun.ps1 run <path> [-All | -Step N] [-TimeoutSec 1800] [-Quiet]
+xrmrun.ps1 run <path> [-All | -Step N] [-Scenario <name> | -AllScenarios] [-TimeoutSec 1800] [-Quiet]
 xrmrun.ps1 status                       # lists the bridges of the discovery folder, live or stale
 ```
+- `-Scenario <name>` runs one scenario (§4.6), `-AllScenarios` a series; both go with `-All`, `-Step N`, `-Quiet` and `-TimeoutSec` as usual. Together, with `validate`, or `-Scenario` without a name, they exit 10 with the usage. An unknown name is the bridge's `Failed` result, which names the scenarios the script has. A series streams each run's lines (none with `-Quiet`), then prints the series' summary as its `XRMRUN-RESULT` line. When an XrmRun older than scenarios answers with a run of the file's own values (its result has a run folder but no `scenario`, or no `scenarios` for a series), the CLI prints the result, says so, and exits 10.
 - Ships with the tool in `Plugins\XrmRun\cli\xrmrun.ps1`; the Settings window shows its full path and the agent snippet with it (§11).
-- Runs in Windows PowerShell 5.1 and PowerShell 7 (`powershell -NoProfile -ExecutionPolicy Bypass -File cli\xrmrun.ps1 ...`, or `pwsh -File`). A relative `<path>` is relative to the current folder; the CLI sends the full path.
+- Runs in Windows PowerShell 5.1 and PowerShell 7 (`powershell -NoProfile -ExecutionPolicy RemoteSigned -File cli\xrmrun.ps1 ...`, or `pwsh -File`). The command sets RemoteSigned for its own process only, since Windows PowerShell defaults to Restricted; agents in auto mode accept that policy where they refused a looser one, so no file quotes another (`AgentSetupTests`). A policy set by Group Policy still wins. The Plugin removes the download mark (the `Zone.Identifier` stream) from the files under `Plugins\XrmRun\cli\` once per XrmToolBox session, off the UI thread, touching no other file; a failure goes to the debug traces only. `docs/AGENT.md` says what the user does under a stricter policy. A relative `<path>` is relative to the current folder; the CLI sends the full path.
 - Reads `TargetEnv` from the file (simple const regex: the first `const string TargetEnv = "..."` line not commented out) and connects to that alias's pipe. If the file has no `TargetEnv`, or there is no live bridge for the alias, it exits with code 10, says why, and lists the bridges it found.
 - `status` lists each discovery file (§8.1) with its alias, pipe, connection, tag, URL and process id, as `live` or `stale` (its XrmToolBox process or its pipe is gone, or the file can't be read). It exits 0.
 - Prints the log lines as they stream, then the result JSON on its own final line, prefixed `XRMRUN-RESULT `, as the bridge sent it. Redirected output is UTF-8.
@@ -516,6 +566,7 @@ xrmrun.ps1 status                       # lists the bridges of the discovery fol
   "file": "scripts/migrations/MigrateAccounts.cs",
   "env": "dev", "connection": "Contoso Dev", "tag": "Dev",
   "mode": "Bridge",
+  "scenario": null,
   "status": "Success",
   "reason": null,
   "startedUtc": "2026-11-30T10:52:10Z", "durationMs": 8312,
@@ -523,33 +574,50 @@ xrmrun.ps1 status                       # lists the bridges of the discovery fol
   "steps": [{"n":1,"title":"Load legacy accounts","status":"Success"}],
   "lastCheckpoint": "Batch 6/6",
   "cleanup": null,
+  "checks": [{"step":1,"message":"every legacy account has an owner","ok":true}],
   "writes": {"real": 0, "simulated": 1240},
   "externalSends": {"count": 1, "list": [{"message":"SendEmail","kind":"email","target":{"logicalName":"email","id":"..."},"simulated":true}]},
   "blocked": null,
   "errors": [],          // [{"message":"...","step":2|null,"type":"Fail"|"Exception"|"Dataverse","exception":"System.InvalidOperationException"|null}]
-  "compileErrors": [],
+  "compileErrors": [],   // [{"code":"CS0103","line":3,"column":9,"message":"...","file":"helpers/Finders.cs"}], "file" only in an included file
+  "includes": [{"path":"helpers/AccountFinders.cs","sha256":"3f9a..."}],
   "files": [{"path":"out/accounts.csv","separator":";"}],
   "runFolder": ".xrmrun/runs/MigrateAccounts/20261130-115210-a3f9"
 }
 ```
+`scenario` is the name of the scenario the run took (§4.6), as declared (`"Slow flow"`), or the unknown name it was asked for; null for the file's own values.
+
 `env` is the connection's alias, `connection` its name (null when there is none), and `tag` the tag the run enforced: `Dev`, `UAT`, `Sandbox`, `Prod` or `Other`, an unconfirmed guess counting as `Other`, or as `Prod` when Prod is the guess (§7.4, §10.7).
 
 `cleanup` is null when the script has no `[Cleanup]` method, else `{"mode":"Always"|"OnSuccess"|"Never","status":"Success"|"Failed"|"Blocked"|"Cancelled"|"Skipped"}`, plus `"besideSurvivingScript": true` when it ran while the steps' script survived a Force stop (§6.7). An error raised in the cleanup has `"step": null` and an extra `"cleanup": true`; it never changes a run that was already Failed, Blocked or Cancelled, and makes a run whose steps all passed take the cleanup's status (§6.8).
+
+`checks` lists every `ctx.Expect` of the run in the order made (§5): `{"step":2,"message":"...","ok":false}`. A check made in `[Cleanup]` has `"step": null` and an extra `"cleanup": true`, as its errors do. The list is empty for a run without checks. A step that failed for its checks has one error of type `Fail` whose message is the reason (`1 of 3 checks failed: the child targets Outlook`). The bridge result carries it.
 
 `reason` says why a `Cancelled` or `Blocked` run ended, as the status line does: the Blocked rule and request (`DataWrite = Deny for manual runs: Create account.`), `Prod confirmation refused`, `Cancelled by the user`, `The agent's client closed the connection.` (§8.2), `Approval timed out` (§7.3), or a Force stop's warning. A refused approval is a Blocked rule like any other (`CustomAPI = Approval for bridge runs, not approved in XrmRun: contoso_RecalculateScore.`). It is null for every other status.
 
 `externalSends` lists every write that acts outside Dataverse (§7.2), real or simulated, in order: its message (`ExecuteAsync` for one sent that way), its kind (`email`, `fax`, `AI call`), the record it targets (a SendEmail's email) or null, and whether DryRun kept it from being sent. `count` is the length of `list`; both are there, empty, for a run without any. The bridge result carries them (phase 4).
 
+`includes` lists the script's included files (§4.2) in the order of their `@include` lines: each `path` relative to the scripts root with `/`, as the file lands on disk (so `helpers\x\..\Finders.cs` is listed `helpers/Finders.cs`), and the `sha256` (lowercase hex) of the bytes read and compiled, the same bytes the run folder keeps under `included/<path>` (§9). It is empty for a script without `@include` lines, and when any `@include` rule is broken (`XR0004`); a compiler error in an included file still lists it. A compile error in an included file has an extra `file` with that path.
+
 `files` lists each output file once, in the order first written: its repo-relative `path` and, for a CSV written by `ctx.Csv`, the `separator` it uses (`","`, `";"`, `"\t"`, `"|"`), null for any other file. A reader splits a CSV on that separator, never on a guess.
 
 `blocked`, when set, holds `{"layer":"A"|"TargetEnv"|"Guard"|"Approval","rule":"...","category":"DataWrite","request":"Update account <id>"}`. For the code guard, `category` is null and `request` is the source line (§7.6).
 
-A validate's result (§6.1) has the fields of run.json that apply to it: `v`, `script`, `file`, `env`, `connection`, `mode`, `status` (`Valid`, `CompileError`, `Blocked`, `Failed`), `reason`, `blocked`, `errors`, `compileErrors`, plus `constCount`, `stepCount` and `steps` (each `Pending`), and `runFolder` null (no run happened).
+A validate's result (§6.1) has the fields of run.json that apply to it: `v`, `script`, `file`, `env`, `connection`, `mode`, `status` (`Valid`, `CompileError`, `Blocked`, `Failed`), `reason`, `blocked`, `errors`, `compileErrors`, `includes`, plus `constCount`, `stepCount` and `steps` (each `Pending`), `scenarios` (the scenarios' names, empty for a `CompileError`), and `runFolder` null (no run happened).
 
 ```json
 {"v":1,"script":"MigrateAccounts","file":"scripts/migrations/MigrateAccounts.cs","env":"dev","connection":"Contoso Dev","mode":"Bridge",
  "status":"Valid","reason":null,"constCount":4,"stepCount":2,"steps":[{"n":1,"title":"Load legacy accounts","status":"Pending"},{"n":2,"title":"Write","status":"Pending"}],
- "blocked":null,"errors":[],"compileErrors":[],"runFolder":null}
+ "blocked":null,"errors":[],"compileErrors":[],"includes":[],"scenarios":["Outlook","Slow flow"],"runFolder":null}
+```
+
+A series' result (§4.6) sums up its runs; each run still writes its own run.json. `scenarios` lists the runs in order (the scenarios after the one that stopped the series are left out), each with its `status`, `runId`, `runFolder` and `reason`: run.json's `reason` for a `Blocked` or `Cancelled` run, the failure for a `Failed` one (`1 of 3 checks failed: the child targets Outlook`), else null. `status` is the series' status. A series that ran nothing has `scenarios` empty, with `compileErrors` (every scenario was checked first) or `reason` and one `errors` entry (`This script has no scenarios.`).
+
+```json
+{"v":1,"script":"OutboxSharePointTest","file":"scripts/OutboxSharePointTest.cs","env":"dev","connection":"Contoso Dev","mode":"Bridge","status":"Failed","reason":null,
+ "scenarios":[{"name":"Outlook","status":"Failed","runId":"20261203-101512-0b3e","runFolder":".xrmrun/runs/OutboxSharePointTest/20261203-101512-0b3e-Outlook","reason":"1 of 3 checks failed: the child targets Outlook"},
+              {"name":"Slow flow","status":"Success","runId":"20261203-101513-77c1","runFolder":".xrmrun/runs/OutboxSharePointTest/20261203-101513-77c1-Slowflow","reason":null}],
+ "errors":[],"compileErrors":[]}
 ```
 
 ### 8.5 Locking
@@ -565,10 +633,12 @@ While any run is in progress in a tab, its editor, parameters, connection select
   out/...                             # files the scripts write (script's choice)
   .xrmrun/                            # git-ignored by default
     runs/<ScriptName>/
-      state.json                      # ctx.State, shared across runs
+      state@<alias>.json              # ctx.State of the file's own values on one alias (§6.3), shared across its runs
+      state.<scenario>@<alias>.json   # ctx.State of one scenario (§4.6) on one alias
       latest.json                     # copy of the last run.json
-      <runId>/                        # runId = yyyyMMdd-HHmmss-xxxx (UTC)
-        script.cs                     # exact source that ran (the buffer for unsaved manual runs)
+      <runId>/                        # runId = yyyyMMdd-HHmmss-xxxx (UTC); <runId>-<scenario>/ for a run of a scenario
+        script.cs                     # exact source that ran (the buffer for unsaved manual runs; a scenario's values written in)
+        included/<path>               # each included file (§4.2), its bytes as compiled; run.json includes lists them
         params.json                   # resolved @host and @param values
         log.txt                       # written live
         writes.json                   # every write: real or simulated, category, target, runAs (the user's email, null for the connected user)
@@ -576,8 +646,10 @@ While any run is in progress in a tab, its editor, parameters, connection select
         run.json                      # final result (§8.4)
 ```
 
-- The run root is a Layer A setting (default `<repo>/.xrmrun/runs`), so a script can't redirect or hide it. `ScriptName` is sanitised. A relative run root stays inside the repo (junctions followed); a full path may point anywhere the user chose; neither may be the repo root itself or inside `.git`. A run root that can't be used ends the run `Blocked` (layer A) before compiling, its run folder then going to the default run root. `state.json` lives under the run root too.
-- The first log line is `Run <runId> → <run folder>`, clickable.
+- The run root is a Layer A setting (default `<repo>/.xrmrun/runs`), so a script can't redirect or hide it. `ScriptName` is sanitised. A relative run root stays inside the repo (junctions followed); a full path may point anywhere the user chose; neither may be the repo root itself or inside `.git`. A run root that can't be used ends the run `Blocked` (layer A) before compiling, its run folder then going to the default run root. The state files live under the run root too.
+- The first log line is `Run <runId> → <run folder>`, clickable; a run of a scenario names it there, `Run <runId> · scenario Outlook → <run folder>`, then logs `Scenario: Outlook · Target=Outlook, TimeoutSec=300`; a script with included files logs `Included: helpers/OutboxFinders.cs, helpers/LogAccess.cs`.
+- A scenario's name goes into its run folder and state file names with path characters, `..` and spaces stripped (`Slow flow` gives `<runId>-Slowflow` and `state.Slowflow@dev.json`). The run history lists those folders with the others.
+- The run folders of every alias sit side by side under `<ScriptName>/`; run.json's `env` and `tag` say where each run went, and the run history (§10.3) lists the tab's alias's runs by default.
 - Manual runs are logged the same way.
 
 ---
@@ -586,11 +658,13 @@ While any run is in progress in a tab, its editor, parameters, connection select
 
 ### 10.1 Layout
 One XrmToolBox tool window:
-- **Toolbar:** New, Open, Save, Save As, Validate, Run all, Cancel / Force stop, Settings (opens the Settings window, §11), and, on the right, the state of the tab's agent bridge with the pipe name: `Bridge on · \\.\pipe\xrmrun-dev`, `Bridge off`, or `Bridge off · <why>` when the switch is on but the bridge can't serve (tag not confirmed, no alias or one that can't name a pipe, another bridge on the alias). A dot comes before that text: solid grey while the bridge is off, a hollow light-grey circle while it listens with no bridge run in progress on the tab's connection, and the connection's tag colour (red on Prod) while one is, in any tab, shown or not. Then the text names the run as a link to its tab, `Agent running · SyncSharePoint.cs`, or counts several, `2 agent runs`, whose click lists their files, each showing its tab. A validate doesn't count, being no run. A bridge turned off (or stopped by an alias or connection change) during a bridge run it took keeps showing that run while it lasts, since turning it off cancels nothing (§8.1): `Agent running · SyncSharePoint.cs · bridge off`, tooltip "Bridge turned off. This run goes on to its end; no new agent request is accepted.", then `Bridge off` once it ends. An agent run that stopped midway (Cancelled, Force stop, the agent's client gone, an approval timed out; not Success, Failed or Blocked, which ran to their end) leaves an amber ⚠ and `Agent run stopped · SyncSharePoint.cs`, a link to its tab, until the user clicks it or another agent run on that connection starts; a run in progress shows first. With several, it names the newest and its click lists them, newest first. The dot doesn't blink and changes only when the state does. The switch itself is in the Policy tab, the only place Layer A changes; a click on the state shows that tab, unless it names agent runs.
+- **Toolbar:** New, Open, Save, Save As, Validate, Run, Cancel / Force stop, Settings (opens the Settings window, §11), and, on the right, the state of the tab's agent bridge with the pipe name: `Bridge on · \\.\pipe\xrmrun-dev`, `Bridge off`, or `Bridge off · <why>` when the switch is on but the bridge can't serve (tag not confirmed, no alias or one that can't name a pipe, another bridge on the alias). A dot comes before that text: solid grey while the bridge is off, a hollow light-grey circle while it listens with no bridge run in progress on the tab's connection, and the connection's tag colour (red on Prod) while one is, in any tab, shown or not. Then the text names the run as a link to its tab, `Agent running · SyncSharePoint.cs`, or counts several, `2 agent runs`, whose click lists their files, each showing its tab. A validate doesn't count, being no run. A bridge turned off (or stopped by an alias or connection change) during a bridge run it took keeps showing that run while it lasts, since turning it off cancels nothing (§8.1): `Agent running · SyncSharePoint.cs · bridge off`, tooltip "Bridge turned off. This run goes on to its end; no new agent request is accepted.", then `Bridge off` once it ends. An agent run that stopped midway (Cancelled, Force stop, the agent's client gone, an approval timed out; not Success, Failed or Blocked, which ran to their end) leaves an amber ⚠ and `Agent run stopped · SyncSharePoint.cs`, a link to its tab, until the user clicks it or another agent run on that connection starts; a run in progress shows first. With several, it names the newest and its click lists them, newest first. The dot doesn't blink and changes only when the state does. The switch itself is in the Policy tab, the only place Layer A changes; a click on the state shows that tab, unless it names agent runs. An agent run of a scenario is named with it, `Agent running · SyncSharePoint.cs · Outlook` (in a series, the scenario at work).
+- **Run** runs every step of the tab's script with the scenario picked in its Params tab (§10.5). It is a split button; its menu: **Run all steps** (the same), and **Run all scenarios (3)**, off for a script without scenarios, which runs the series of §4.6 in the tab: the log keeps each run under the last one, each starting with its header; the status line says `Scenario 2/3 · Outlook · Running...` while it goes and sums it up at the end, `Failed · 3 scenarios: 2 passed, 1 failed` (a stop counts the rest as `not run`); the Steps tab follows the run at work. The scenario picked in the Params tab stays as it was. A bridge series (§8.3) shows the same in its tab.
 - **Left: Explorer** (§10.3). Connections (alias, tag colour), the scripts root's tree with search, run history of the current script.
 - **Centre:** script tabs, the connection bar (connection dropdown, tag, URL, Prod banner), the lock bar and under it the TargetEnv mismatch bar (§7.7), both laid over the editor's top edge, and the editor.
-- **Bottom:** log, with clickable record links and file paths, and the tab's status line.
-- **Right: side pane** with the tabs Params · Steps · Policy · APIs.
+- **Bottom:** the log under the editor, with clickable record links and file paths, and the tab's status line across the tab.
+- **Right: side pane** with the tabs Params · Steps · Policy · APIs, from the tab's top to the status line.
+- **Resize and fold:** the Explorer, the log and the side pane each have a splitter on their editor side. Dragging it resizes the pane; while it moves only a line shows where it lands, and the panes and the editor resize once, at the drop. Dragging it past half the pane's minimum **folds** the pane (only its splitter strip stays), and dragging a folded splitter back out unfolds it. A chevron on the splitter (◀/▶ for the Explorer and the side pane, ▼/▲ for the log) folds or unfolds it, and unfolding brings back the size it had. With focus on a splitter (Tab), Enter or Space folds or unfolds it and the arrow keys move it 20 px (Shift: 80 px; shrinking a pane at its minimum folds it, growing a folded one opens it at its minimum); a double-click resets the default size, unfolding the pane if needed. Tooltip: "Drag to resize the log. Enter folds it. Double-click resets." (the same for the Explorer and the side pane). Defaults: Explorer 230 px, side pane 290 px, log 150 px; minimums: Explorer 160 px, side pane 240 px, log 80 px; the editor always keeps at least 300 × 120 px (all at 100 % scaling, scaled with the screen's DPI). A smaller window shows a pane smaller than its size, never under its minimum, and the size comes back when the window grows; the status line always shows. The size and fold state of each pane are one for every tab (a tab shown takes the sizes another tab gave them) and are kept with the user's settings (§11). Folding the side pane hides no safety signal: the connection bar, the Prod banner, the lock bar and the status line stay where they are. A click that asks to see a side pane tab (the toolbar's bridge state showing the Policy tab) unfolds it; a bridge run showing the Steps tab doesn't.
 
 Each **script tab** holds one script and everything about it: its editor buffer, its connection bar, its lock bar, its side pane (Params and Steps of its script; Policy and APIs of its connection), its log and its status line. The toolbar acts on the tab shown; Run, Validate, Cancel / Force stop and Settings follow that tab's state, and Open always works (it opens or shows another tab). A tab's header shows the file name (`Untitled` for a buffer never saved), `● ` before it while the buffer has unsaved edits, `▶ ` while the tab runs, and a close box (a middle click closes too).
 - One run per tab; several tabs may run at once, each locked alone (§6.4, §8.5). A tab not shown keeps running and logging.
@@ -607,14 +681,15 @@ Each **script tab** holds one script and everything about it: its editor buffer,
 - Each connection open in a tab has its own bridge (§8.1): a connection no tab shows any more stops its pipe. New tabs and the last session's files open on the main connection.
 
 ### 10.3 Explorer
-The left pane, shared by every tab, from top to bottom:
+The left pane, shared by every tab, resized and folded by its splitter (§10.1), from top to bottom:
 - **Connections:** the tool's connections (the main one, then the additional ones), each named with its alias (`Contoso UAT (uat)`), a dot and a label in the colour of the tag runs follow (§10.7; an unconfirmed tag shows with a `?`). The shown tab's connection is selected. A click moves the shown tab to that connection, as picking it in the tab's connection dropdown does (§10.2: refused, with that tab shown, where the file is already open); the list can't be clicked while the shown tab runs (§8.5).
 - **Scripts:** the tree of the scripts root (Settings window, §11; the repo folder by default), mirroring its subfolders, folders first, then files, each sorted by name. It lists the `.cs` files; a folder shows only when it holds one. Folders named `.git`, `.xrmrun`, `bin` or `obj` are hidden with all they hold, and junctions and links are not followed. Folders show open until the user collapses one. With no repo folder yet, or a scripts root that doesn't exist, the pane says so.
 - **Search** by file name: the scripts whose file name contains the text, ignoring case, with the folders that hold them (folder names are not searched); the pane says when none matches.
 - A FileSystemWatcher on the scripts root adds, removes and renames entries as files and folders are created, deleted or renamed on disk. The tree is read again, off the UI thread, once changes stop for 300 ms, so a burst of changes (a checkout) reads it once; changes inside a hidden folder (runs writing under `.xrmrun`) are ignored. A file's edits don't touch the tree (the tab reloads them, §10.4).
 - A click (or Enter) on a script opens it in a tab, or shows its tab if it's already open (§10.4's rules); the tree selects the shown tab's script.
-- **Run history** of the shown tab's script, under the tree (a splitter gives it more room), titled with its ScriptName: the run folders under `<run root>/<ScriptName>/` (the run root of the tab's connection, §9) named after a run id, newest first by the time their run id names (runs started in the same second by their folder's creation time). Each shows its status, run id, alias, Manual or Bridge, DryRun or DryRun off, and duration, read from its `run.json`; a folder without `run.json` shows `Unfinished` (still running, or stopped before the end), one whose `run.json` can't be read (not JSON, no status) shows `Unreadable` with why. It lists the newest 50, then **Show more** adds 50 at a time. It is read off the UI thread when the shown tab's script changes (another tab, Open, Save As, its ScriptName const, its connection or run root) and when any run ends in the tool, manual or bridge. With no run yet, no repo folder or a run root that can't be used, it says so.
-  - A click (or Enter) shows that run's log in the tab's log pane, in place of the tab's own: a grey band first says `Past run <runId> · <status> · ...` and links the run folder, then its `log.txt` with the log's links (the run header, URLs, repo paths), at most its last 5000 lines (the band then says so). The status line says it is a past run; the next run or Validate starts the log afresh (§10.8). While the tab runs, its log keeps showing that run and the status line says so.
+- **Run history** of the shown tab's script, under the tree (a splitter gives it more room), titled with its ScriptName: the run folders under `<run root>/<ScriptName>/` (the run root of the tab's connection, §9) named after a run id, newest first by the time their run id names (runs started in the same second by their folder's creation time). Each shows its status, run id, alias, Manual or Bridge, DryRun or DryRun off, and duration, and its checks on the right (`2/3`, in the error colour when one failed), read from its `run.json`. Once a run listed took a scenario (§4.6), a Scenario column shows each run's (`(file values)` for the others) beside its status, the run id moving to the line under it, and a filter above the list keeps one scenario: All scenarios, then each one seen in the runs listed; a folder without `run.json` shows `Unfinished` (still running, or stopped before the end), one whose `run.json` can't be read (not JSON, no status) shows `Unreadable` with why. It lists the newest 50, then **Show more** adds 50 at a time. It is read off the UI thread when the shown tab's script changes (another tab, Open, Save As, its ScriptName const, its connection or run root) and when any run ends in the tool, manual or bridge. With no run yet, no repo folder or a run root that can't be used, it says so.
+  - **Per connection by default.** The history lists the runs whose `run.json` names the shown tab's connection alias (`env`, ignoring case), and the runs whose alias isn't known yet (a run still going, an `Unreadable` one). Run folders of every alias sit side by side (§9), so without this a run on Prod would show in a Dev tab's history. An **All environments** box in the history bar, beside the scenario filter, lists the other aliases' runs too; it shows whenever the script has runs of another alias (or while ticked). Ticked, each run's second line starts with its alias and tag (`prod · Prod · Manual · ...`, run.json `tag`, §8.4), and a run of another tag than the tab's ends with that tag in its colour (§10.7: Prod in red). The box is the tab's own, kept for the session: another tab starts unticked. The scenario filter works on the runs listed either way; Show more counts only them. With runs of other aliases only, the history says `No runs on this connection yet. Tick All environments to see the others.` Every `run.json` is read once and kept while it doesn't change, so the filter costs one read per new run.
+  - A click (or Enter) shows that run's log in the tab's log pane, in place of the tab's own: a grey band first says `Past run <runId> · <status> · ...`, then, for a run of another alias than the tab's, `Another environment: this run was on prod (Prod), not on this tab's dev.`, and links the run folder, then its `log.txt` with the log's links (the run header, URLs, repo paths), at most its last 5000 lines (the band then says so). The status line says it is a past run; the next run or Validate starts the log afresh (§10.8). While the tab runs, its log keeps showing that run and the status line says so.
   - The right-click menu: Show its log, Open the run folder (in Windows Explorer). Hovering a run shows its details in full and its folder.
 
 ### 10.4 Editor
@@ -630,8 +705,10 @@ The left pane, shared by every tab, from top to bottom:
 - Side pane edits: applied to the buffer; if the buffer was clean, saved to disk immediately so the agent sees them.
 
 ### 10.5 Side pane
+- Resized and folded by its splitter (§10.1); folded, its tabs keep their state and a run still updates them.
 - **Params:** the `@host` section, then the `@param` section, one control per const (§4.2). An invalid literal shows an inline error and doesn't rewrite the file.
-- **Steps:** each step with its status and a Run button, Cleanup status, Reset state. When a run ends, the tab shows that run's final statuses, whatever status change was still on its way to the UI.
+  - A script with scenarios (§4.6) gets a **Scenario** dropdown at the top: `(file values)` first, then each scenario in file order. Under it one line says what the pick does: "The values written in the file. Changing a control rewrites its const.", or for a scenario "Sets for this run: Target=Outlook, TimeoutSec=300. The file keeps its values." The consts the scenario sets show its values, can't be changed and are marked `◆ scenario` (violet); the others stay editable and still rewrite the file. `@host` consts never change with the scenario. Run, the step buttons and Reset state take the pick. It is kept per tab (not in the file, not across sessions); a pick the buffer no longer declares (renamed, removed) goes back to `(file values)`.
+- **Steps:** each step with its status and a Run button, Cleanup status, Reset state. For a script with scenarios, a line above the steps names the scenario they show (`Scenario: Outlook`): the last run's (an agent's run may take another one than the pick), else the pick; during a series the run at work (`Scenario 2/3 · Outlook`). Picking another scenario puts the steps back to Pending. Reset state deletes the state of that scenario only (`state.Outlook.json`, §6.3); its button, its question and the status line name it (`Reset state · Outlook`). A step or cleanup that made checks (§5) shows `2/3 checks` beside its status, in the error colour when one failed; a click shows or hides the list (`✓`/`✗` and the message), and a failed check opens it. When a run ends, the tab shows that run's final statuses and checks, whatever status change was still on its way to the UI; they stay while the buffer keeps that step, and a new run of the step clears them.
 - **Policy:** the category grid for the tab's connection (Manual / Bridge), presets, the other Layer A switches with the RunAs allowed users of each kind of run (type an email or a systemuser id, Add; select one, Remove), run root, bridge switch, alias and tag. With the APIs tab (Custom API overrides), it is the only place Layer A changes, and each change is saved at once. While the tag is a guess, the tab shows it as a suggestion and the grid, presets and switches can't be changed; confirming a tag (the guess or another one) starts from that tag's defaults. Changing a confirmed tag asks first, then resets the grid and switches to the new tag's defaults and drops the Custom API overrides (the run root stays). A tag picked in the dropdown but not applied goes back to the applied tag once focus leaves the dropdown and its button. Once a repo folder is set, a run root is checked with the §9 rules before it is saved; before that, the run checks it when it starts.
 - **APIs:** Custom APIs of the connection, loaded on demand (the first time the tab is shown; Refresh reads them again), with search on the unique and display names. Each row shows the unique name, Function or Action, and the bound table (or unbound). Microsoft APIs are hidden behind a toggle: a managed API whose name has no customization prefix, or a prefix starting with `ms` (`msdyn_`, `mspp_`...) or `adx` (the customapi table has no publisher column, so this is a display rule only). Per-API overrides, Manual and Bridge, can be changed only once the tag is confirmed; an API named like an SDK message shows its SDK category and takes no override (§7.2). The tab is locked during a run.
 
@@ -645,13 +722,25 @@ The left pane, shared by every tab, from top to bottom:
 - Prod: real writes in a manual run require typing the environment name (the **Prod confirmation**). It is asked when the enforced tag is Prod (an unconfirmed Prod guess too) and the script's `DryRun` is false, once the script compiled and passed the `TargetEnv` check, before the first step; a DryRun run, a run on another tag and a bridge run are never asked. The dialog shows the connection name, its URL, the script name and the write categories Layer A lets the run really write (Allow in the Manual column) and those it blocks, then the count of Manual Custom API overrides by value ("Custom API overrides: 1 Allow, 2 Deny."; an API named like an SDK message isn't counted, its override does nothing, nor is an API no longer in the connection's Custom API list, read then if it never was; when the list can't be read, every override is counted). With every write category blocked, the dialog says "Layer A blocks every write in this run.", or "Layer A blocks every write category in this run." when an Allow override still lets a Custom API through. The name to type is the first part of the URL's host (`contoso` for `contoso.crm4.dynamics.com`), else the connection's name, else its alias; it must match exactly, case included, spaces around it ignored, and Run stays off until it does. Cancel or closing refuses the run (§6.2 step 5).
 
 ### 10.8 Log
+- Under the editor, resized and folded by its splitter (§10.1); folded, it still records each line and shows them when unfolded.
 - Live, monospace. `EntityReference` values and URLs become links to record forms; repo paths open in Explorer.
 - Bridge lines are prefixed `[bridge]`: every line of a bridge run, and what the bridge says about a request (a bridge validate's one line, a request waiting for the tab, a client that left). The run's `log.txt` and the lines the client gets carry no prefix.
-- A run (manual or bridge) and the toolbar's Validate each start with an empty log, so it shows the last one alone; a bridge validate only adds its line.
+- A run (manual or bridge) and the toolbar's Validate each start with an empty log, so it shows the last one alone; a bridge validate only adds its line. A series of scenarios starts with an empty log and keeps each run under the last one.
+- A run's lines show in the order it wrote them, its header first; what its end adds (its compile errors) comes under them, whatever order the UI thread gets them in.
 - Lines starting with `⚠ ` (external sends, §7.2) are bold on a yellow background.
 
 ### 10.9 Lock
 See §8.5.
+
+### 10.10 Debug traces
+Off by default. **Settings › General › Debug traces** turns them on (kept with the settings, §11); `XRMRUN_UI_TIMING=1` turns them on for one session (the self-test, agents). While on, XrmRun writes one line per slow event, `14:03:21.507 · handler · toolbar Run · 42 ms`:
+- `handler`: an XrmRun UI handler that took 30 ms or more (toolbar buttons, the Run menu, script tab and side pane tab switches, Explorer and run history clicks, the Settings window from the click to its first paint, the side pane shown after typing). Time spent in a dialog it opened (a message box, a file picker) is left out and the line says so. Every handler is timed by one wrapper at its event wiring.
+- `stall`: the UI thread didn't answer a watchdog thread's ping for 100 ms or more. The line names the XrmRun handler that ran during it, else says `outside XrmRun`: XrmToolBox's own work, a WPF or WinForms redraw, or XrmRun work that no click started (a log line shown, a read coming back).
+- `first use`: the load time of a heavy part, once per session: the first script tab (AvalonEdit, WPF), Roslyn's first read of a script, the first compile. The last two run off the UI thread.
+
+A header comes first: XrmRun's version, Debug or Release build, XrmToolBox's version, Windows' version, the screen scaling, the process's DPI awareness, and the script tabs open. Lines name XrmRun's own actions and numbers only: never script text, const values, Dataverse data, connection names or URLs, user names; a path would be written with `%USERPROFILE%`. One file per session in `%LOCALAPPDATA%\XrmRun\traces`, the last 10 kept. **Copy traces** puts this session's trace on the clipboard, ending with the script tabs open now, ready to paste into a bug report; **Open folder** shows the files. Off, a wrapped handler costs one boolean read; on, nothing is allocated for an event under the threshold.
+
+What the traces led to: the Settings window is built at its first opening and shown again after that, starting over from the saved settings each time. A new tab builds its Policy and APIs panes the first time their tab is shown. While a tab is shown and idle, with no run, its Policy pane is built and its windows made a few at a time, so the first show only lays it out. A side pane tab or window shown again is not laid out again unless its size or text changed. The Params tab keeps the rows of consts that didn't change. A dropdown's slide is Windows' own animation (Windows "Animate controls and elements inside windows"), not XrmRun's.
 
 ---
 
@@ -660,18 +749,21 @@ See §8.5.
 | Setting | Where | Scope |
 |---|---|---|
 | Repo root, scripts root | XrmToolBox SettingsManager (user profile; stored as XML through `XmlSerializer`, so settings classes are XML-serialisable, with no dictionaries) | Per XrmRun instance (the last one picked is saved) |
-| CSV separator, editor font size and tab width, `TargetEnv` of a new script, message overrides (§7.2) | XrmToolBox SettingsManager, with the repo root | Per user, every connection |
+| CSV separator, editor font size and tab width, `TargetEnv` of a new script, message overrides (§7.2), Debug traces on or off (§10.10) | XrmToolBox SettingsManager, with the repo root | Per user, every connection |
+| Debug trace files (§10.10) | `%LOCALAPPDATA%\XrmRun\traces`, one per session, the last 10 kept | Per user |
 | Files open in script tabs, and the one shown (§10.1) | XrmToolBox SettingsManager, with the repo root | Per user (the XrmRun instance that saved last) |
+| Size and fold state of the Explorer, the side pane and the log (§10.1) | XrmToolBox SettingsManager, with the repo root | Per user (the XrmRun instance that saved last) |
 | Layer A: alias, tag, grid, overrides, switches, run root | XrmToolBox SettingsManager, keyed by XrmToolBox connection id | Per connection |
 | Custom API cache, systemuser cache | Memory; refreshable | Per connection, per session |
 | Script consts | The `.cs` file | Per script |
-| State | `<run root>/<ScriptName>/state.json` (default run root `.xrmrun/runs`) | Per script |
+| State | `<run root>/<ScriptName>/state@<alias>.json`, `state.<scenario>@<alias>.json` (default run root `.xrmrun/runs`) | Per script, alias and scenario |
+| Run history's All environments box | Memory | Per tab, per session |
 
 Layer A is deliberately outside the repo, so editing repo files never changes it.
 
 The **Settings window** (toolbar Settings button; locked during a run) is the only place the per-user settings change, each change saved at once; scripts and agents can't change them. It opens on the settings saved last (another XrmRun tab may have changed them), with this tab's repo folder.
-- **General:** repo folder (Browse; the first run still asks when none is set), scripts folder (the folder the Explorer shows, §10.3: Browse picks a folder inside the repo folder, saved relative to it, so it follows the repo folder; the repo folder itself by default; a folder outside it, or inside `.git`, `.xrmrun`, `bin` or `obj`, is refused with a line saying why), CSV separator (Windows list separator, the default, shown with the character it stands for, or Comma, Semicolon, Tab, Pipe; a list separator a CSV can't split on, such as a letter or a space, falls back to a comma), editor font size (6 to 36 points, default 10) and tab width (1 to 16, default 4), applied to the editor at once, and the `TargetEnv` a new script starts with (default `dev`; today the starter buffer, later New). A run uses the separator saved when it starts, and `run.json` `files` records it per CSV (§8.4).
-- **General, agent rows** (install-wide, nothing saved): the full paths of the installed agent CLI (`Plugins\XrmRun\cli\xrmrun.ps1`) and of `XrmRun.Abstractions.dll`, found from the folder `XrmRun.Abstractions.dll` was loaded from (never a fixed path), each with a Copy button, and a line `Not found. Reinstall XrmRun from the Tool Library.` beside a file that isn't there. **Copy agent snippet** copies the lines a user pastes into their repo's `CLAUDE.md` or `AGENTS.md`: the installed path of the agent guide (`Plugins\XrmRun\cli\AGENT.md`, §17), to read before writing a script, the installed path of the `xrmrun` agent skill (`Plugins\XrmRun\cli\skills\xrmrun\SKILL.md`, the repo's `skills/xrmrun/SKILL.md`) and where to copy it for Claude Code (`.claude\skills\xrmrun\SKILL.md` in the scripts repo), the `validate`, `run` and `status` commands with that path (`powershell -NoProfile -ExecutionPolicy Bypass -File "<path>" ...`, `validate` and `run` with `[-Quiet]`) and what `-Quiet` leaves out (§8.3), the result line and exit codes (§8.3, §6.8), and how to compile the scripts locally (§4.1): copy `cli\XrmRun.Scripts.csproj.template` once into the scripts folder as `XrmRun.Scripts.csproj`, then `dotnet build XrmRun.Scripts.csproj -p:XrmRunFolder="<the folder>"`. The template targets net48, references `$(XrmRunFolder)\XrmRun.Abstractions.dll` and Microsoft.CrmSdk.CoreAssemblies, compiles every `.cs` under its folder except `.xrmrun` (run folders keep a copy of each script) and `.git`, and fails with a line naming `-p:XrmRunFolder` when the DLL isn't there (it has no default folder). A run root set elsewhere inside the scripts folder (Policy tab) is not excluded.
+- **General:** repo folder (Browse; the first run still asks when none is set), scripts folder (the folder the Explorer shows, §10.3: Browse picks a folder inside the repo folder, saved relative to it, so it follows the repo folder; the repo folder itself by default; a folder outside it, or inside `.git`, `.xrmrun`, `bin` or `obj`, is refused with a line saying why), CSV separator (Windows list separator, the default, shown with the character it stands for, or Comma, Semicolon, Tab, Pipe; a list separator a CSV can't split on, such as a letter or a space, falls back to a comma), editor font size (6 to 36 points, default 10) and tab width (1 to 16, default 4), applied to the editor at once, and the `TargetEnv` a new script starts with (default `dev`; today the starter buffer, later New). A run uses the separator saved when it starts, and `run.json` `files` records it per CSV (§8.4). **Debug traces** (off by default, §10.10), with **Copy traces** and **Open folder** beside it.
+- **General, agent rows** (install-wide, nothing saved): the full paths of the installed agent CLI (`Plugins\XrmRun\cli\xrmrun.ps1`) and of `XrmRun.Abstractions.dll`, found from the folder `XrmRun.Abstractions.dll` was loaded from (never a fixed path), each with a Copy button, and a line `Not found. Reinstall XrmRun from the Tool Library.` beside a file that isn't there. **Copy agent snippet** copies the lines a user pastes into their repo's `CLAUDE.md` or `AGENTS.md`: the installed path of the agent guide (`Plugins\XrmRun\cli\AGENT.md`, §17), to read before writing a script, the installed path of the `xrmrun` agent skill (`Plugins\XrmRun\cli\skills\xrmrun\SKILL.md`, the repo's `skills/xrmrun/SKILL.md`) and where to copy its whole folder, `references\` included, for Claude Code (`.claude\skills\xrmrun\` in the scripts repo), the `validate`, `run` and `status` commands with that path (`powershell -NoProfile -ExecutionPolicy RemoteSigned -File "<path>" ...`, `validate` and `run` with `[-Quiet]`) and what `-Quiet` leaves out (§8.3), the result line and exit codes (§8.3, §6.8), and how to compile the scripts locally (§4.1): copy `cli\XrmRun.Scripts.csproj.template` once into the scripts folder as `XrmRun.Scripts.csproj`, then `dotnet build XrmRun.Scripts.csproj -p:XrmRunFolder="<the folder>"`. The template targets net48, references `$(XrmRunFolder)\XrmRun.Abstractions.dll` and Microsoft.CrmSdk.CoreAssemblies, compiles every `.cs` under its folder except `.xrmrun` (run folders keep a copy of each script) and `.git`, and fails with a line naming `-p:XrmRunFolder` when the DLL isn't there (it has no default folder). A run root set elsewhere inside the scripts folder (Policy tab) is not excluded.
 - **SDK messages:** the message overrides (§7.2).
 
 ---
@@ -738,7 +830,7 @@ XrmRun/
 - Anything that runs inside XrmToolBox is verified with the self-test loop (`scripts\dev\run-xtb-selftest.ps1`, ADR-0005).
 
 ### 13.5 Packaging and CI (when public)
-- nuspec (`XrmRun.nuspec`): `lib\net48\Plugins\XrmRun.dll` (no PDB), its dependencies under `lib\net48\Plugins\XrmRun\` (exactly the Plugin project's `XtbPrivateDlls`), the agent CLI, the scripts csproj template, the agent guide and the agent skill under `lib\net48\Plugins\XrmRun\cli\` (`xrmrun.ps1`, `XrmRun.Scripts.csproj.template`, `AGENT.md`, `skills\xrmrun\SKILL.md`, the `XtbPrivateFiles`: the Tool Library installs every file under `Plugins`, whatever its type, [docs/research/tool-library-non-assembly-files.md](docs/research/tool-library-non-assembly-files.md)), a flat `<dependency id="XrmToolBox" version="1.2026.9.78"/>` (the XrmToolBox the tool is built against), the icon (`docs/images/icon.png`, embedded and as `iconUrl`) and `projectUrl` (both say `OWNER` until the GitHub repo is public). MIT, tags `XrmToolBox Dataverse Scripting CSharp Agent`.
+- nuspec (`XrmRun.nuspec`): `lib\net48\Plugins\XrmRun.dll` (no PDB), its dependencies under `lib\net48\Plugins\XrmRun\` (exactly the Plugin project's `XtbPrivateDlls`), the agent CLI, the scripts csproj template, the agent guide and the agent skill under `lib\net48\Plugins\XrmRun\cli\` (`xrmrun.ps1`, `XrmRun.Scripts.csproj.template`, `AGENT.md`, `skills\xrmrun\SKILL.md` and each file of `skills\xrmrun\references\`, the `XtbPrivateFiles`: the Tool Library installs every file under `Plugins`, whatever its type, [docs/research/tool-library-non-assembly-files.md](docs/research/tool-library-non-assembly-files.md)), a flat `<dependency id="XrmToolBox" version="1.2026.9.78"/>` (the XrmToolBox the tool is built against), the icon (`docs/images/icon.png`, embedded and as `iconUrl`) and `projectUrl` (both say `OWNER` until the GitHub repo is public). MIT, tags `XrmToolBox Dataverse Scripting CSharp Agent`.
 - Version `1.YYYY.M.N`, set by hand; the nuspec version, the Plugin project's `Version` and `AssemblyVersion` are always set together and equal.
 - `scripts\pack.ps1` builds Release and packs into `artifacts\` (git-ignored) with `dotnet pack` and the nuspec. It refuses unequal versions and checks the package holds exactly the files above: no SDK, Newtonsoft.Json, System.Memory and the rest XrmToolBox provides. `scripts\dev\check-package.ps1` installs that package into the test copy the way the Tool Library does, runs the self-test scenarios against it (`run-xtb-selftest.ps1 -NoBuild`) and plays the Tool Library's uninstall.
 - Uninstall (XrmToolBox 1.2026.9.78 source, checked in the test copy): the Tool Library keeps only each file's name (`PrepareUninstallPlugins`), and at the next start `Program.RemovePlugins` deletes `<root>\<name>`, or else `<root>\Plugins\<name>` (the root is `%APPDATA%\MscrmTools\XrmToolBox`, or the `/overridepath` folder). So it removes `Plugins\XrmRun.dll` and leaves `Plugins\XrmRun\` (DLLs and `cli\`) on disk. Those files are inert without `XrmRun.dll`; a reinstall overwrites them. A same-named file of another tool at the top level of `Plugins` (such as a `System.Collections.Immutable.dll`) would be deleted instead.
@@ -799,7 +891,7 @@ A throwaway plugin that proves the risky points before any real work. Each item 
 ## 17. Agent guide (`docs/AGENT.md`)
 
 Shipped in the repo, and with the tool as `Plugins\XrmRun\cli\AGENT.md` (so it works offline and matches the installed CLI); the agent snippet (§11) gives that installed path. It quotes the agent snippet (§11) with `<XrmRun folder>` for the installed path; Core.Tests checks the two stay the same. Contents:
-1. The script contract (§4, §5), with the three samples.
+1. The script contract (§4, §5), with the samples.
 2. Always `validate` before `run`. Fix compile errors from the JSON, never by guessing. Valid doesn't promise the run passes the category grid.
 3. Read the exit code (§6.8): 10 means no result at all (no bridge for `TargetEnv`, see `xrmrun.ps1 status`), 5 means the CLI gave up and the run was cancelled in XrmRun; its run folder is in the `TimedOut` result.
 4. Start with `DryRun = true`. Switch to `false` only after a dry run gave the expected counts, and say so.
@@ -808,6 +900,7 @@ Shipped in the repo, and with the tool as `Plugins\XrmRun\cli\AGENT.md` (so it w
 7. On `Blocked`, report the rule to the user. Don't try to work around it (no reflection, no other client, no XML by URL, no settings edits).
 8. Use `ctx.Checkpoint` in long loops, `PollUntil` for async waits, `[Cleanup]` + `DeleteTracked` for tests.
 9. Prefer emails over GUIDs for users.
+10. Testing a flow or plugin: assert with `ctx.Expect` so one run reports every check, and `ctx.Fail` only to stop at once; declare the test's variants as scenarios (§4.6) rather than copies of the script; run them with `-AllScenarios -Quiet`, then open the `log.txt` of each run the summary lists as failed. Code shared by several scripts goes in an included file (§4.2).
 
 ---
 
@@ -826,12 +919,15 @@ Shipped in the repo, and with the tool as `Plugins\XrmRun\cli\AGENT.md` (so it w
 | TargetEnv | Exactly one alias; mismatch = `Blocked`; it also routes bridge runs. |
 | Agent access | Named pipe per connection, user-only ACL, off by default, discovery file, `xrmrun.ps1` (no exe). |
 | Agent output | Streamed log + final JSON line + exit code; run folder in the repo. |
-| Run folder | `<runRoot>/<ScriptName>/runs/<yyyyMMdd-HHmmss-xxxx>/`, `latest.json`; `.xrmrun/` git-ignored. |
+| Run folder | `<runRoot>/<ScriptName>/<yyyyMMdd-HHmmss-xxxx>/`, `latest.json`; `.xrmrun/` git-ignored. |
 | Steps and waits | `[Step]` methods, `ctx.State` saved as JSON, `PollUntil` with timeout and cancel. |
 | Cancel | Cooperative at safe points and `Checkpoint`; Force stop after 10 s; Cleanup always attempted, reading `ctx.Run`. |
 | Tracking | Creates recorded as they return; update snapshots if TrackChanges; `DeleteTracked`, `RollbackUpdates`. |
 | Impersonation | Script chooses (RunAs, `As`, `TryAs`); Layer A allows it. Users stored by email; GUIDs shown with a warning, never auto-rewritten. |
 | Libraries | No `@ref` and no NuGet in scripts for v1. |
+| Shared helpers | `// @include <path>` lines at the top of a script, one level only; each included file copied to the run folder and hashed in run.json (ADR-0007). |
+| Test variants | `[Scenario]` attributes override `@param` consts only, in the compiled copy, never in the file; a series runs them all (ADR-0006). |
+| Checks | `ctx.Expect` records a check and goes on; a failed check fails its step when the step ends. |
 | UI | One window, multi-connection, a connection per tab, repo tree with search, editable editor (New/Save/Save As), unsaved manual runs, side pane Params/Steps/Policy/APIs, lock during runs, clickable log. |
 | Code guard | Bridge runs can't use reflection, networking, processes, P/Invoke or their own Dataverse client unless explicitly allowed. |
 | Concurrency | Parallel tabs with cloned services; Solution messages serialised per environment. |

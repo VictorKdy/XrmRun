@@ -86,7 +86,7 @@ namespace XrmRun.Host.Tests
             // Real writes on Prod need the confirmation (spec 6.2 step 5): the user types the right name here.
             var request = new RunRequest(source, _repo) { Alias = "dev", Service = service, ConnectionName = "Contoso Dev", Policy = policy, ConfirmProd = confirmation => confirmation.ExpectedName };
             var run = Task.Run(() => ScriptHost.Run(request));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(30)), "The run did not end within 30 s.");
+            Assert.True(run.Wait(TestTiming.Hung), "The run did not end.");
             Assert.Empty(run.Result.CompileErrors);
             return run.Result;
         }
@@ -427,7 +427,7 @@ namespace XrmRun.Host.Tests
 
             Assert.Equal(RunStatus.Success, result.Status);
             Assert.StartsWith(expectedStart, (string)RunJson(result)["runFolder"]);
-            Assert.True(File.Exists(Path.Combine(_repo, expectedStart.Replace('/', Path.DirectorySeparatorChar), "state.json")));
+            Assert.True(File.Exists(Path.Combine(_repo, expectedStart.Replace('/', Path.DirectorySeparatorChar), "state@dev.json")));
             Assert.True(File.Exists(Path.Combine(_repo, expectedStart.Replace('/', Path.DirectorySeparatorChar), "latest.json")));
         }
 
@@ -439,10 +439,10 @@ namespace XrmRun.Host.Tests
             var source = Script("ctx.State[\"n\"] = 1;");
             Run(source, policy, TestTarget.Service());
 
-            var deleted = ScriptHost.ResetState(_repo, source, null, policy);
+            var deleted = ScriptHost.ResetState(_repo, source, null, "dev", policy);
 
-            Assert.Equal(Path.Combine(_repo, "logs", "runs", "Untitled", "state.json"), deleted);
-            Assert.False(File.Exists(deleted));
+            Assert.Equal(new[] { Path.Combine(_repo, "logs", "runs", "Untitled", "state@dev.json") }, deleted);
+            Assert.False(File.Exists(deleted[0]));
         }
 
         [Fact]

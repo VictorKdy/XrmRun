@@ -22,8 +22,9 @@ namespace XrmRun.Host
 
         /// <param name="webUrl">The connection's web address, for record links; null when unknown.</param>
         public RunContext(ServiceWrapper service, Action<string> writeLine, RunState run, IDictionary<string, object> state, RunCancel cancel, OutputFiles files, string webUrl,
-            Impersonation impersonation)
+            Impersonation impersonation, CheckRecorder checks)
         {
+            Checks = checks;
             _impersonation = impersonation;
             _webUrl = string.IsNullOrWhiteSpace(webUrl) ? null : webUrl.Trim().TrimEnd('/') + "/";
             _files = files;
@@ -39,15 +40,18 @@ namespace XrmRun.Host
         /// <summary>The run's service wrapper this context sends through.</summary>
         public ServiceWrapper Wrapper => _service;
 
+        /// <summary>The checks of the step or cleanup this context is in (ctx.Expect).</summary>
+        public CheckRecorder Checks { get; }
+
         /// <summary>
         /// Spec 6.7: the steps' script survived a Force stop. Closes this context's service for good (that script keeps this
-        /// context) and returns a context on a new service wrapper of the run, for the cleanup. Both still share ctx.State, ctx.Run,
-        /// the log and the output files.
+        /// context, and its checks no longer count) and returns a context on a new service wrapper of the run, for the cleanup. Both
+        /// still share ctx.State, ctx.Run, the log and the output files.
         /// </summary>
         public RunContext HandOver()
         {
             var service = _service.HandOver();
-            return new RunContext(service, _writeLine, _run, State, _cancel, _files, _webUrl, _impersonation.On(service));
+            return new RunContext(service, _writeLine, _run, State, _cancel, _files, _webUrl, _impersonation.On(service), Checks.HandOver());
         }
 
         public override IDictionary<string, object> State { get; }
@@ -77,6 +81,8 @@ namespace XrmRun.Host
         {
             throw new ScriptFailedException(reason);
         }
+
+        public override void Expect(bool condition, string message) => Checks.Record(condition, message);
 
         // Spec 6.7: the label is kept and logged before the cancel check, so the run tells how far it got even when it stops here.
         public override void Checkpoint(string label)

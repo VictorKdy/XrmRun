@@ -16,6 +16,8 @@ XrmRun is an [XrmToolBox](https://www.xrmtoolbox.com/) tool that compiles and ru
 - State is kept between steps and runs. `PollUntil` waits for flows and plugins, Cancel stops at safe points, `DeleteTracked` and `RollbackUpdates` undo what a run did in Dataverse.
 - Your agent validates and runs scripts itself with `xrmrun.ps1`, reads the result and fixes the script.
 
+For tests of flows and plugins, `ctx.Expect` records a check and goes on, so one run reports every check. `[Scenario]` attributes run the same test with other parameter values, one at a time or all in turn, without touching the file. A `// @include helpers/<file>.cs` line shares helper code between scripts. [samples/scripts/AccountNumberPluginTest.cs](samples/scripts/AccountNumberPluginTest.cs) uses all three.
+
 ## Pictures
 
 All taken by the self-test from a test copy of XrmToolBox with the fake service, so every name and record is made up.
@@ -62,7 +64,7 @@ Your scripts live in a git repo of your own (here `C:\src\contoso-scripts`), apa
 3. Policy tab: check that "Agent bridge on for this connection" is ticked (it is by default on a confirmed Dev connection). The toolbar then shows `Bridge on · \\.\pipe\xrmrun-dev`. The bridge serves only while XrmToolBox is open with XrmRun on that connection.
 4. Settings › General › Copy agent snippet, and paste it into the scripts repo's `CLAUDE.md` or `AGENTS.md`. It holds the installed paths of the agent CLI (`xrmrun.ps1`), the agent guide (`AGENT.md`) and the agent skill (`SKILL.md`), and the commands your agent runs. Copy it again after you move XrmToolBox.
 5. So the agent can compile scripts before it asks XrmRun: copy `XrmRun.Scripts.csproj.template` from the folder the snippet names (`...\Plugins\XrmRun\cli\`) into the scripts folder as `XrmRun.Scripts.csproj`, then run the build line the snippet gives there once, `dotnet build XrmRun.Scripts.csproj -p:XrmRunFolder="<the folder>"`, to see it pass.
-6. Give the agent the `xrmrun` skill: the loop it follows and its safety rules (DryRun first, a Dev alias you named, stop and report when a run is `Blocked`). XrmRun installs it beside the CLI, in the same version, and the snippet gives its path (`...\Plugins\XrmRun\cli\skills\xrmrun\SKILL.md`). For Claude Code, copy that `xrmrun` folder into the scripts repo as `.claude\skills\xrmrun\`: `Copy-Item -Recurse "<the folder>\cli\skills\xrmrun" C:\src\contoso-scripts\.claude\skills\`, with the folder the snippet names. Copy it again after you update XrmRun. For an agent without skills, add a line to its `AGENTS.md` telling it to read that file before working on a script.
+6. Give the agent the `xrmrun` skill: the loop it follows and its safety rules (DryRun first, a Dev alias you named, stop and report when a run is `Blocked`), and, in its `references\` folder, how to write Dataverse tests and bug repros (plugins, flows, Custom APIs, security roles, user access). XrmRun installs it beside the CLI, in the same version, and the snippet gives its path (`...\Plugins\XrmRun\cli\skills\xrmrun\SKILL.md`). For Claude Code, copy the whole `xrmrun` folder, `references\` included, into the scripts repo as `.claude\skills\xrmrun\`: `Copy-Item -Recurse "<the folder>\cli\skills\xrmrun" C:\src\contoso-scripts\.claude\skills\`, with the folder the snippet names. Copy it again after you update XrmRun. For an agent without skills, add a line to its `AGENTS.md` telling it to read that `SKILL.md` before working on a script; it links to its reference files.
 7. Add these lines to the scripts repo's `.gitignore`:
 
    ```
@@ -71,7 +73,7 @@ Your scripts live in a git repo of your own (here `C:\src\contoso-scripts`), apa
    obj/
    ```
 
-   XrmRun writes each run to `.xrmrun\runs\<script>\<run id>\` (the source that ran, its log, every write with its target, the records it created, `run.json`), and each script's `state.json` beside them. Those files hold real record values from your environment. `bin\` and `obj\` are the local build's output. A script's own output files (`ctx.Csv`, `ctx.Json`) go where the script says, so ignore those folders too if they hold real data.
+   XrmRun writes each run to `.xrmrun\runs\<script>\<run id>\` (the source that ran, its log, every write with its target, the records it created, `run.json`), and each script's state files (`state@<alias>.json`, one per connection alias) beside them. Those files hold real record values from your environment. `bin\` and `obj\` are the local build's output. A script's own output files (`ctx.Csv`, `ctx.Json`) go where the script says, so ignore those folders too if they hold real data.
 
 Then ask your agent for a script, for example "count the active accounts in dev". It reads the agent guide, writes the script with `DryRun = true`, validates it, runs it, and reports what the run read and would have written. A real run happens only when you ask for one, inside the limits of the Policy tab.
 
@@ -94,27 +96,35 @@ Agent runs also pass a code guard that refuses reflection, networking, processes
 
 The full list is in [XrmRun-spec.md](XrmRun-spec.md) §12.
 
+## Reporting a problem
+
+Open an issue on GitHub with the steps that show it. If XrmRun feels slow, tick **Settings › General › Debug traces**, do what felt slow again, then click **Copy traces** and paste the result into the issue. A trace holds times and XrmRun's own action names only: no script text, data, connection names or user names. Dropdowns that open slowly come from Windows' own slide animation, not from XrmRun: turn off **Animate controls and elements inside windows** in Windows' performance options to stop it.
+
 ## The agent bridge
 
 Each connection with its bridge on serves a named pipe, `\\.\pipe\xrmrun-<alias>`, open to your Windows user only, with no network port. The agent CLI ships with the tool (`Plugins\XrmRun\cli\xrmrun.ps1`) and runs in Windows PowerShell 5.1 and PowerShell 7:
 
 ```
 xrmrun.ps1 validate <path> [-Quiet]
-xrmrun.ps1 run <path> [-All | -Step N] [-TimeoutSec 1800] [-Quiet]
+xrmrun.ps1 run <path> [-All | -Step N] [-Scenario <name> | -AllScenarios] [-TimeoutSec 1800] [-Quiet]
 xrmrun.ps1 status
 ```
 
 It picks the bridge from the script's `TargetEnv`, prints the log as it streams, then the result on a last line starting `XRMRUN-RESULT`. With `-Quiet` it prints only the waiting lines and the result, so an agent reads fewer lines; the whole log stays in the run folder's `log.txt`. It exits with a code per status (0 Success, 1 Failed, 2 CompileError, 3 Blocked, 4 Cancelled, 5 TimedOut, 10 no result). Beside it, `XrmRun.Scripts.csproj.template` lets the agent compile the scripts with `dotnet build` before it asks XrmRun, `AGENT.md` is the agent guide for the installed version, and `skills\xrmrun\SKILL.md` the agent skill. A request in a category set to Approval waits for your answer in XrmRun.
 
+The agent snippet runs the CLI with `powershell -NoProfile -ExecutionPolicy RemoteSigned -File`. The policy applies to that one PowerShell process and changes nothing on the machine; it is needed because Windows PowerShell defaults to Restricted on Windows 10 and 11, and agents in auto mode accept it, where they refuse a looser one. RemoteSigned still refuses an unsigned script with a download mark, so XrmRun removes the mark from its own `cli` folder when it loads. If PowerShell still says "running scripts is disabled on this system" or "not digitally signed", a policy set by your company (Group Policy) wins over the command line: ask IT to allow the XrmRun `cli` folder. If only the download mark is left, `Unblock-File` on the file removes it.
+
 ## Building from source
 
-Requirements: Windows, the .NET SDK 8 or later (it builds the .NET Framework 4.8 tool), and XrmToolBox.
+Requirements: Windows, the .NET SDK 8 or later (it builds the .NET Framework 4.8 tool), and XrmToolBox. `global.json` writes that floor down and lets any newer SDK build. The C# version is fixed in `Directory.Build.props` (C# 12, the newest SDK 8 knows), so a newer SDK compiles the code the same way.
 
 ```
 dotnet build XrmRun.sln -c Debug
 dotnet test tests\XrmRun.Core.Tests
 dotnet test tests\XrmRun.Host.Tests
 ```
+
+The tests wait on signals, not delays. On a slow or busy PC, set `XRMRUN_TEST_TIME_SCALE` (for example `3`) to stretch the few durations they check.
 
 `pwsh -File scripts\pack.ps1` builds Release and writes the XrmToolBox package to `artifacts\`. The CI workflow (`.github/workflows/ci.yml`) builds, tests and packs on every push.
 

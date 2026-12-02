@@ -41,7 +41,8 @@ $publicRepo = 'XrmRun'
 # The files whose repo URLs say OWNER until the repo is public (the CI publish job refuses '/OWNER/'). README names no repo URL.
 $ownerFiles = @('XrmRun.nuspec')
 # Made-up addresses the tests and docs use, and the commit trailers' addresses; any other email in the tree stops the run.
-$allowedEmail = '@(contoso\.com|[a-z0-9.-]*\.example|example\.(com|org|net)|users\.noreply\.github\.com)$|^noreply@anthropic\.com$'
+# Also XrmRun's state file names (spec 6.3: state@<alias>.json, state.<scenario>@<alias>.json), which only look like one.
+$allowedEmail = '@(contoso\.com|[a-z0-9.-]*\.example|example\.(com|org|net)|users\.noreply\.github\.com)$|^noreply@anthropic\.com$|^state(\.[a-z0-9_-]+)?@[a-z0-9._-]+\.json$'
 # Made-up org names in Dataverse URLs (whole name: contoso, contoso-dev...); '.example' after the host also makes a URL made up.
 $allowedOrg = '^(contoso(-[a-z0-9]+)*|fabrikam(-[a-z0-9]+)*|yourorg|org|example)$'
 # Paths that never go into the public tree, even if .gitignore forgot one: the working notes, third-party skills, local files.

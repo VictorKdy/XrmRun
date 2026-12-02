@@ -23,6 +23,8 @@ namespace XrmRun.Plugin
 
         readonly List<Link> _links = new List<Link>();
         readonly HashSet<int> _highlighted = new HashSet<int>();
+        // The ctx.Expect lines: true for ✓, false for ✗.
+        readonly Dictionary<int, bool> _checkLines = new Dictionary<int, bool>();
         readonly Font _linkFont;
         readonly Font _highlightFont;
 
@@ -79,6 +81,14 @@ namespace XrmRun.Plugin
             var lineStart = TextLength;
             AppendText(text + "\n");
             var line = GetLineFromCharIndex(lineStart);
+            // Spec 5: a ctx.Expect line, ✓ or ✗, in the success or error colour (a bridge run's too, after its prefix).
+            var body = text.StartsWith(BridgeResponse.LogPrefix, StringComparison.Ordinal) ? text.Substring(BridgeResponse.LogPrefix.Length) : text;
+            if (CheckOf(body) is bool ok)
+            {
+                _checkLines[line] = ok;
+                Select(lineStart, text.Length);
+                SelectionColor = ok ? StepsPane.PassedColor : StepsPane.FailedColor;
+            }
             var added = new List<Link>();
             var at = folder == null ? -1 : text.LastIndexOf(folder, StringComparison.Ordinal);
             // The run header links its folder only; any other line gets its URLs and existing repo paths.
@@ -93,7 +103,6 @@ namespace XrmRun.Plugin
                 SelectionFont = _linkFont;
             }
             // Spec 7.2: a line about external sends (emails, AI calls) stands out, a bridge run's too (spec 10.8: after its prefix).
-            var body = text.StartsWith(BridgeResponse.LogPrefix, StringComparison.Ordinal) ? text.Substring(BridgeResponse.LogPrefix.Length) : text;
             if (body.StartsWith(ExternalSendKind.Marker, StringComparison.Ordinal))
             {
                 _highlighted.Add(line);
@@ -101,14 +110,19 @@ namespace XrmRun.Plugin
                 SelectionBackColor = ExternalSendBack;
                 SelectionFont = _highlightFont;
             }
-            if (added.Count > 0 || _highlighted.Contains(line)) Select(TextLength, 0);
+            if (added.Count > 0 || _highlighted.Contains(line) || _checkLines.ContainsKey(line)) Select(TextLength, 0);
         }
+
+        // True for a check that held, false for one that failed, null for any other line.
+        static bool? CheckOf(string line) =>
+            line.StartsWith(CheckResult.PassedMark, StringComparison.Ordinal) ? true : line.StartsWith(CheckResult.FailedMark, StringComparison.Ordinal) ? false : (bool?)null;
 
         public void ClearLines()
         {
             Clear();
             _links.Clear();
             _highlighted.Clear();
+            _checkLines.Clear();
             PastRunId = null;
         }
 
@@ -147,6 +161,7 @@ namespace XrmRun.Plugin
                 if (at >= 0) Add(lines[i], new[] { new Link { Line = line, Start = at, Length = runFolder.Length, Kind = LinkOpens.Folder, Target = runFolder } });
                 else Add(lines[i], links[i].Select(l => new Link { Line = line, Start = l.Start, Length = l.Length, Kind = l.Opens, Target = l.Target }));
                 if (lines[i].StartsWith(ExternalSendKind.Marker, StringComparison.Ordinal)) _highlighted.Add(line);
+                if (CheckOf(lines[i]) is bool ok) _checkLines[line] = ok;
             }
             SendMessage(Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
             try
@@ -155,6 +170,11 @@ namespace XrmRun.Plugin
                 Select(0, headerEnd);
                 SelectionBackColor = PastRunBack;
                 SelectionFont = _highlightFont;
+                foreach (var check in _checkLines)
+                {
+                    Select(GetFirstCharIndexFromLine(check.Key), lines[check.Key - header.Count].Length);
+                    SelectionColor = check.Value ? StepsPane.PassedColor : StepsPane.FailedColor;
+                }
                 foreach (var link in added)
                 {
                     _links.Add(link);
@@ -187,6 +207,16 @@ namespace XrmRun.Plugin
 
         /// <summary>Whether a line is highlighted as an external-send line.</summary>
         public bool IsHighlighted(int line) => _highlighted.Contains(line);
+
+        /// <summary>The colour a line is drawn in, read back from the text box (the self-test's check of ✓/✗ lines).</summary>
+        public Color ColorOfLine(int line)
+        {
+            var (start, length) = (SelectionStart, SelectionLength);
+            Select(GetFirstCharIndexFromLine(line), 1);
+            var color = SelectionColor;
+            Select(start, length);
+            return color;
+        }
 
         /// <summary>The folder a line links to, or null.</summary>
         public string LinkOnLine(int line) => _links.FirstOrDefault(l => l.Line == line && l.Kind == LinkOpens.Folder)?.Target;

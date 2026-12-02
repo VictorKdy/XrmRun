@@ -8,9 +8,11 @@ namespace XrmRun.Core
     {
         public RunResult(RunStatus status, string alias, string message, IReadOnlyList<string> log, IReadOnlyList<RunError> errors, IReadOnlyList<CompileDiagnostic> compileErrors, long elapsedMs, string runId, string runFolder,
             bool dryRun, IReadOnlyList<WriteRecord> writes, BlockReason blocked, IReadOnlyList<StepResult> steps, string lastCheckpoint = null, CleanupResult cleanup = null,
-            IReadOnlyList<OutputFile> files = null)
+            IReadOnlyList<OutputFile> files = null, IReadOnlyList<IncludedFile> includes = null, string scenario = null)
         {
+            Scenario = scenario;
             Files = files ?? new OutputFile[0];
+            Includes = includes ?? new IncludedFile[0];
             Cleanup = cleanup;
             LastCheckpoint = lastCheckpoint;
             Steps = steps;
@@ -59,6 +61,13 @@ namespace XrmRun.Core
         /// a CSV with its separator (run.json <c>files</c>).
         /// </summary>
         public IReadOnlyList<OutputFile> Files { get; }
+        /// <summary>
+        /// The files the script's <c>// @include</c> lines pulled in, in the order of those lines (run.json <c>includes</c>, spec 4.2);
+        /// empty when it has none or they could not all be read.
+        /// </summary>
+        public IReadOnlyList<IncludedFile> Includes { get; }
+        /// <summary>The scenario the run took (run.json <c>scenario</c>, spec 4.6); null for the file's own values.</summary>
+        public string Scenario { get; }
         /// <summary>
         /// Why a Cancelled or Blocked run ended (run.json <c>reason</c>, spec 8.4): its message (the Blocked rule and request, "Prod
         /// confirmation refused", a Force stop's warning), or "Cancelled by the user" for a Cancel that stopped it at a safe point;

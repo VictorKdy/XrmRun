@@ -1,7 +1,8 @@
 # pwsh -File scripts\dev\check-scripts-csproj.ps1 [-XrmRunFolder <folder holding XrmRun.Abstractions.dll>] [-Break]
 # Checks the scripts csproj template (cli\XrmRun.Scripts.csproj.template, spec 4.1, 8.3) as a user's repo would use it: copies
-# samples\scripts\*.cs and the template (as XrmRun.Scripts.csproj) to a new folder under %TEMP%, outside the repo, plus a fake
-# run folder holding a copy of a sample (.xrmrun\runs\...\script.cs, which the template must not compile), then runs
+# samples\scripts (the .cs files and their helpers\ folder of included files, spec 4.2) and the template (as XrmRun.Scripts.csproj)
+# to a new folder under %TEMP%, outside the repo, plus a fake run folder holding a copy of a sample and of its included file
+# (.xrmrun\runs\...\script.cs and included\helpers\..., which the template must not compile), then runs
 # dotnet build XrmRun.Scripts.csproj -p:XrmRunFolder=<folder> there. The folder defaults to the dev deploy, .xtb\root\Plugins\XrmRun
 # (build the plugin first). Exit 0 when the build passes; the temp folder is deleted either way.
 # -Break leaves -p:XrmRunFolder out: the build then FAILS with the template's "XrmRun.Abstractions.dll is not in ..." message
@@ -20,13 +21,14 @@ $work = Join-Path ([System.IO.Path]::GetTempPath()) ('xrmrun-csproj-' + [guid]::
 New-Item -ItemType Directory $work | Out-Null
 $rc = 1
 try {
-    Copy-Item (Join-Path $repo 'samples\scripts\*.cs') $work
+    Copy-Item (Join-Path $repo 'samples\scripts\*') $work -Recurse
     Copy-Item (Join-Path $repo 'cli\XrmRun.Scripts.csproj.template') (Join-Path $work 'XrmRun.Scripts.csproj')
-    # A run folder keeps a copy of the script it ran: compiled too, it would clash with the sample (CS0101).
-    $runFolder = Join-Path $work '.xrmrun\runs\MigrateAccounts\20261202-090000-ab12'
-    New-Item -ItemType Directory $runFolder | Out-Null
-    Copy-Item (Join-Path $repo 'samples\scripts\MigrateAccounts.cs') (Join-Path $runFolder 'script.cs')
-    $samples = @(Get-ChildItem $work -Filter *.cs).Name -join ', '
+    # A run folder keeps a copy of the script it ran and of its included files: compiled too, they would clash with the samples (CS0101).
+    $runFolder = Join-Path $work '.xrmrun\runs\OutboxSharePointTest\20261202-090000-ab12'
+    New-Item -ItemType Directory (Join-Path $runFolder 'included\helpers') -Force | Out-Null
+    Copy-Item (Join-Path $repo 'samples\scripts\OutboxSharePointTest.cs') (Join-Path $runFolder 'script.cs')
+    Copy-Item (Join-Path $repo 'samples\scripts\helpers\OutboxFinders.cs') (Join-Path $runFolder 'included\helpers\OutboxFinders.cs')
+    $samples = @(Get-ChildItem $work -Filter *.cs -Recurse | Where-Object { $_.FullName -notlike '*\.xrmrun\*' } | ForEach-Object { $_.FullName.Substring($work.Length + 1) }) -join ', '
     Write-Host "Building $samples in $work (outside the repo) against $XrmRunFolder..."
     Push-Location $work
     try {

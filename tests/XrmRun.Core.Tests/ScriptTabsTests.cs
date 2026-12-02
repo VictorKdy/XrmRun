@@ -49,6 +49,31 @@ namespace XrmRun.Core.Tests
             Assert.Equal(-1, ScriptTabs.OpenElsewhere(tabs, 0, Uat));
         }
 
+        // Spec 10.4: Save As never opens a file twice on one connection.
+        [Fact]
+        public void Save_As_onto_a_file_open_in_another_tab_on_the_same_connection_is_refused()
+        {
+            var tabs = new[] { File(Cleanup, Dev), File(Migrate.ToUpperInvariant(), Dev) };
+
+            Assert.Equal("MigrateAccounts.cs is open in another tab. Close that tab first, or pick another name.", ScriptTabs.RefuseSaveAs(tabs, 0, Migrate));
+        }
+
+        [Fact]
+        public void Save_As_onto_a_file_open_only_on_another_connection_is_allowed()
+        {
+            var tabs = new[] { File(Cleanup, Dev), File(Migrate, Uat) };
+
+            Assert.Null(ScriptTabs.RefuseSaveAs(tabs, 0, Migrate));
+        }
+
+        [Fact]
+        public void Save_As_of_an_untitled_buffer_onto_a_free_file_is_allowed()
+        {
+            var tabs = new[] { Untitled(Dev), Untitled(Dev), File(Cleanup, Dev) };
+
+            Assert.Null(ScriptTabs.RefuseSaveAs(tabs, 0, Migrate));
+        }
+
         [Fact]
         public void Opening_a_file_already_open_focuses_its_tab()
         {

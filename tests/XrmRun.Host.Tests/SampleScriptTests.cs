@@ -24,7 +24,10 @@ namespace XrmRun.Host.Tests
 
         public void Dispose() => Directory.Delete(_repo, true);
 
-        static string Sample(string name) => File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Samples", name + ".cs"));
+        // The samples' scripts folder, copied to the output: their @include lines (spec 4.2) find helpers/ there.
+        static readonly string Samples = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Samples");
+
+        static string Sample(string name) => File.ReadAllText(Path.Combine(Samples, name + ".cs"));
 
         static LayerAPolicy ConfirmedDev()
         {
@@ -33,8 +36,10 @@ namespace XrmRun.Host.Tests
             return policy;
         }
 
-        RunResult Run(IOrganizationService service, string source) =>
-            ScriptHost.Run(new RunRequest(source, _repo) { Alias = "dev", ConnectionName = "Contoso Dev", Service = service, Policy = ConfirmedDev() });
+        RunRequest Request(IOrganizationService service, string source, string scenario = null) =>
+            new RunRequest(source, _repo) { Alias = "dev", ConnectionName = "Contoso Dev", Service = service, Policy = ConfirmedDev(), ScriptsRoot = Samples, Scenario = scenario };
+
+        RunResult Run(IOrganizationService service, string source) => ScriptHost.Run(Request(service, source));
 
         static JObject RunJson(RunResult result) => JObject.Parse(File.ReadAllText(Path.Combine(result.RunFolder, "run.json")));
 
@@ -48,11 +53,12 @@ namespace XrmRun.Host.Tests
         [InlineData("MigrateAccounts", 5, 2)]
         [InlineData("OutboxSharePointTest", 8, 2)]
         [InlineData("CheckSalesRoles", 5, 2)]
+        [InlineData("AccountNumberPluginTest", 6, 2)]
         public void Each_sample_is_Valid_for_a_bridge_validate_on_dev(string name, int consts, int steps)
         {
             var result = ScriptHost.Validate(new ValidateRequest(Sample(name), RunMode.Bridge)
             {
-                Alias = "dev", ConnectionName = "Contoso Dev", Policy = ConfirmedDev(), RepoRoot = _repo, ScriptPath = Path.Combine(_repo, "scripts", name + ".cs")
+                Alias = "dev", ConnectionName = "Contoso Dev", Policy = ConfirmedDev(), RepoRoot = _repo, ScriptsRoot = Samples, ScriptPath = Path.Combine(_repo, "scripts", name + ".cs")
             });
 
             Assert.True(result.Status == ValidateStatus.Valid, string.Join(" | ", result.Log));
@@ -137,6 +143,12 @@ namespace XrmRun.Host.Tests
             Assert.Equal(JToken.Parse("{\"mode\":\"Always\",\"status\":\"Success\"}"), json["cleanup"]);
             Assert.Empty((JArray)json["files"]);
             Assert.Contains("DryRun: the outbox was not created, so no flow runs and there is no child to wait for.", result.Log);
+            // Its helper file (spec 4.2) is copied into the run folder and listed with the sha256 of its bytes.
+            var helper = File.ReadAllBytes(Path.Combine(Samples, "helpers", "OutboxFinders.cs"));
+            string sha;
+            using (var sha256 = System.Security.Cryptography.SHA256.Create()) sha = string.Concat(sha256.ComputeHash(helper).Select(b => b.ToString("x2")));
+            Assert.Equal(JToken.Parse("[{\"path\":\"helpers/OutboxFinders.cs\",\"sha256\":\"" + sha + "\"}]"), json["includes"]);
+            Assert.Equal(helper, File.ReadAllBytes(Path.Combine(result.RunFolder, "included", "helpers", "OutboxFinders.cs")));
         }
 
         [Fact]
@@ -194,38 +206,123 @@ namespace XrmRun.Host.Tests
             Assert.Contains("support.test@contoso.com,Customer Service Representative,Allowed,Allowed,Denied (prvReadOpportunity)", CsvLines("out/sales-roles.csv"));
         }
 
-        // Stands in for the flow OutboxSharePointTest waits on: each new_outbox record created without a parent gets a child holding
-        // the flow's response, as the flow would write it once the SharePoint folder exists.
-        sealed class FlowStandIn : IOrganizationService
+        // AccountNumberPluginTest (spec 4.2, 4.6, 5), the sample that uses an included file, scenarios and checks: in DryRun it passes
+        // with the file's values and in every scenario, one check each, each scenario with its own run folder and state file.
+        [Fact]
+        public void AccountNumberPluginTest_dry_run_passes_with_the_file_values_and_in_every_scenario()
         {
-            readonly IOrganizationService _inner;
-            public FlowStandIn(IOrganizationService inner) => _inner = inner;
+            var service = new RecordingOrganizationService(new InMemoryOrganizationService());
+            var source = Sample("AccountNumberPluginTest");
 
-            public Guid Create(Entity entity)
+            var fileValues = ScriptHost.Run(Request(service, source));
+            var series = ScriptHost.RunSeries(Request(service, source));
+
+            Assert.True(fileValues.Status == RunStatus.Success, fileValues.Summary());
+            Assert.True(series.Status == RunStatus.Success, series.Summary);
+            Assert.Equal(new[] { "US Success", "APAC Success" }, series.Runs.Select(r => r.Scenario + " " + r.Result.Status));
+            Assert.Empty(service.Requests);
+            foreach (var result in new[] { fileValues }.Concat(series.Runs.Select(r => r.Result)))
             {
-                var id = _inner.Create(entity);
-                if (entity.LogicalName == "new_outbox" && !entity.Contains("new_parentoutboxid"))
-                    _inner.Create(new Entity("new_outbox")
-                    {
-                        ["new_parentoutboxid"] = new EntityReference("new_outbox", id), ["new_folderid"] = "contoso-folder-01", ["new_response"] = "{\"status\":\"created\"}"
-                    });
-                return id;
+                var json = RunJson(result);
+                Assert.Equal(new[] { "1 Success", "2 Success" }, Steps(json));
+                Assert.Equal(JToken.Parse("[{\"step\":1,\"message\":\"the account got an id\",\"ok\":true}]"), json["checks"]);
+                Assert.Equal("helpers/AccountNumbers.cs", (string)json["includes"].Single()["path"]);
+                Assert.Equal(JToken.Parse("{\"mode\":\"Always\",\"status\":\"Success\"}"), json["cleanup"]);
+                Assert.Contains("DryRun: the account was not created, so the plugin did not run and there is no number to check.", result.Log);
             }
+            Assert.Equal(JTokenType.Null, RunJson(fileValues)["scenario"].Type);
+            var apac = series.Runs[1].Result;
+            Assert.Equal("APAC", (string)RunJson(apac)["scenario"]);
+            Assert.EndsWith("-APAC", apac.RunFolder);
+            Assert.Contains("Scenario: APAC · Region=APAC, Digits=7", apac.Log);
+            var scriptFolder = Path.Combine(_repo, ".xrmrun", "runs", "AccountNumberPluginTest");
+            Assert.All(new[] { "state@dev.json", "state.US@dev.json", "state.APAC@dev.json" }, f => Assert.True(File.Exists(Path.Combine(scriptFolder, f)), f));
+        }
+
+        // With DryRun off, a stand-in for the numbering plugin that always writes six digits: the file's values (EU) and US pass,
+        // APAC expects seven digits, so one of its checks fails, its step 2 ends Failed and the series ends Failed. Every cleanup
+        // deletes its account.
+        [Fact]
+        public void AccountNumberPluginTest_with_DryRun_off_fails_the_scenario_whose_number_the_plugin_gets_wrong()
+        {
+            var fake = new InMemoryOrganizationService();
+            var service = new RecordingOrganizationService(new NumberingPluginStandIn(fake));
+            var source = Rewrite(Sample("AccountNumberPluginTest"), "DryRun", false);
+
+            var fileValues = ScriptHost.Run(Request(service, source));
+            var series = ScriptHost.RunSeries(Request(service, source));
+
+            Assert.True(fileValues.Status == RunStatus.Success, fileValues.Summary());
+            Assert.Contains("Account number: EU-000001", fileValues.Log);
+            Assert.Equal(RunStatus.Failed, series.Status);
+            Assert.Equal(new[] { "US Success", "APAC Failed" }, series.Runs.Select(r => r.Scenario + " " + r.Result.Status));
+            var apac = RunJson(series.Runs[1].Result);
+            Assert.Equal(new[] { "1 Success", "2 Failed" }, Steps(apac));
+            Assert.Equal(new[] { "1 True", "2 True", "2 False" }, apac["checks"].Select(c => (int)c["step"] + " " + (bool)c["ok"]));
+            Assert.Equal("1 of 2 checks failed: the number has 7 digits after AP-", (string)apac["errors"].Single()["message"]);
+            Assert.Equal(JToken.Parse("{\"mode\":\"Always\",\"status\":\"Success\"}"), apac["cleanup"]);
+            Assert.Equal("1 of 2 checks failed: the number has 7 digits after AP-", (string)JObject.Parse(series.ToJson())["scenarios"][1]["reason"]);
+            Assert.Empty(fake.RetrieveMultiple(new QueryExpression("account")).Entities);
+        }
+
+        // Hands each create to the fake through OnCreate, which may change the record first or add records after it, as a plugin or a
+        // flow on the server would; everything else goes straight to the fake.
+        abstract class CreateStandIn : IOrganizationService
+        {
+            protected readonly IOrganizationService Inner;
+            protected CreateStandIn(IOrganizationService inner) => Inner = inner;
+
+            protected abstract Guid OnCreate(Entity entity);
+
+            public Guid Create(Entity entity) => OnCreate(entity);
 
             public OrganizationResponse Execute(OrganizationRequest request)
             {
-                if (!(request is CreateRequest create)) return _inner.Execute(request);
+                if (!(request is CreateRequest create)) return Inner.Execute(request);
                 var response = new CreateResponse();
                 response.Results["id"] = Create(create.Target);
                 return response;
             }
 
-            public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) => _inner.Retrieve(entityName, id, columnSet);
-            public void Update(Entity entity) => _inner.Update(entity);
-            public void Delete(string entityName, Guid id) => _inner.Delete(entityName, id);
-            public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => _inner.Associate(entityName, entityId, relationship, relatedEntities);
-            public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => _inner.Disassociate(entityName, entityId, relationship, relatedEntities);
-            public EntityCollection RetrieveMultiple(QueryBase query) => _inner.RetrieveMultiple(query);
+            public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) => Inner.Retrieve(entityName, id, columnSet);
+            public void Update(Entity entity) => Inner.Update(entity);
+            public void Delete(string entityName, Guid id) => Inner.Delete(entityName, id);
+            public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => Inner.Associate(entityName, entityId, relationship, relatedEntities);
+            public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => Inner.Disassociate(entityName, entityId, relationship, relatedEntities);
+            public EntityCollection RetrieveMultiple(QueryBase query) => Inner.RetrieveMultiple(query);
+        }
+
+        // Stands in for the numbering plugin AccountNumberPluginTest checks: each account created gets the prefix of its
+        // contoso_region and the next number on six digits, whatever the region.
+        sealed class NumberingPluginStandIn : CreateStandIn
+        {
+            int _next;
+            public NumberingPluginStandIn(IOrganizationService inner) : base(inner) { }
+
+            protected override Guid OnCreate(Entity entity)
+            {
+                if (entity.LogicalName == "account")
+                    entity["accountnumber"] = AccountNumbers.PrefixOf(entity.GetAttributeValue<string>("contoso_region")) + (++_next).ToString("D6");
+                return Inner.Create(entity);
+            }
+        }
+
+        // Stands in for the flow OutboxSharePointTest waits on: each new_outbox record created without a parent gets a child holding
+        // the flow's response, as the flow would write it once the SharePoint folder exists.
+        sealed class FlowStandIn : CreateStandIn
+        {
+            public FlowStandIn(IOrganizationService inner) : base(inner) { }
+
+            protected override Guid OnCreate(Entity entity)
+            {
+                var id = Inner.Create(entity);
+                if (entity.LogicalName == "new_outbox" && !entity.Contains("new_parentoutboxid"))
+                    Inner.Create(new Entity("new_outbox")
+                    {
+                        ["new_parentoutboxid"] = new EntityReference("new_outbox", id), ["new_folderid"] = "contoso-folder-01", ["new_response"] = "{\"status\":\"created\"}"
+                    });
+                return id;
+            }
         }
     }
 }
